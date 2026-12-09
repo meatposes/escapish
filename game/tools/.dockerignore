@@ -1,0 +1,4 @@
+# M8 docker bundle: the only inputs are web/ and probe_server.py.
+Dockerfile
+.dockerignore
+*.md

@@ -1,0 +1,889 @@
+{
+ "version": 1,
+ "seq": 1234,
+ "now": 1764500000.0,
+ "operation": "MULTI-AGENT SCAN",
+ "away": {
+  "since": 1764471200.0,
+  "facts": 41,
+  "chests": 3,
+  "buildings": 12
+ },
+ "hosts": [
+  {
+   "id": "self",
+   "label": "atlas",
+   "os": "Debian GNU/Linux 13 (trixie)",
+   "kernel": "6.12.0-generic",
+   "addr": "192.0.2.20",
+   "kind": "self",
+   "state": "mapping",
+   "origin": {
+    "x": 0,
+    "y": 0
+   }
+  },
+  {
+   "id": "n1",
+   "label": "192.0.2.11",
+   "os": "?",
+   "kernel": "?",
+   "addr": "192.0.2.11",
+   "kind": "neighbor",
+   "state": "ghost",
+   "origin": {
+    "x": 22,
+    "y": -8
+   }
+  }
+ ],
+ "districts": [
+  {
+   "id": "self:kernel",
+   "host": "self",
+   "kind": "kernel",
+   "label": "KERNEL & OS SERVICES",
+   "sub": "DATA PIPELINES",
+   "state": "mapped",
+   "progress": 0.9,
+   "rect": {
+    "x": -4,
+    "y": -4,
+    "w": 8,
+    "h": 8
+   },
+   "shape": "ring",
+   "buildings": [
+    {
+     "id": "self:k:core",
+     "kind": "terminal",
+     "label": "linux 6.12.0",
+     "x": -0.5,
+     "y": -0.5,
+     "w": 1,
+     "h": 1,
+     "z": 1,
+     "state": "built",
+     "born": 1764496400.0,
+     "detail": {
+      "arch": "x86_64"
+     },
+     "chests": []
+    },
+    {
+     "id": "self:k:mem",
+     "kind": "ring_segment",
+     "label": "MEMORY 62.6G",
+     "x": 1.5,
+     "y": -2.5,
+     "w": 2,
+     "h": 1,
+     "z": 1,
+     "state": "built",
+     "born": 1764496400.0,
+     "detail": {
+      "used": "41%"
+     },
+     "chests": []
+    },
+    {
+     "id": "self:k:sched",
+     "kind": "ring_segment",
+     "label": "SCHEDULER",
+     "x": -3,
+     "y": -1,
+     "w": 1,
+     "h": 2,
+     "z": 1,
+     "state": "built",
+     "born": 1764496400.0,
+     "detail": {},
+     "chests": []
+    },
+    {
+     "id": "self:k:addr",
+     "kind": "ring_segment",
+     "label": "ADDRESS SPACE",
+     "x": 1,
+     "y": 2,
+     "w": 2,
+     "h": 1,
+     "z": 1,
+     "state": "built",
+     "born": 1764496400.0,
+     "detail": {},
+     "chests": []
+    },
+    {
+     "id": "self:k:mods",
+     "kind": "ring_segment",
+     "label": "MODULES 214",
+     "x": -2,
+     "y": 2,
+     "w": 2,
+     "h": 1,
+     "z": 1,
+     "state": "warn",
+     "born": 1764496400.0,
+     "detail": {},
+     "chests": [
+      "chest-0003"
+     ]
+    }
+   ],
+   "unknowns": [
+    {
+     "x": 3,
+     "y": 3
+    }
+   ]
+  },
+  {
+   "id": "self:network",
+   "host": "self",
+   "kind": "network",
+   "label": "NETWORK",
+   "sub": "DIR_ROOT/UNMAPPED",
+   "state": "mapping",
+   "progress": 0.14,
+   "rect": {
+    "x": -3,
+    "y": -16,
+    "w": 7,
+    "h": 8
+   },
+   "shape": "plate",
+   "buildings": [
+    {
+     "id": "self:net:sw",
+     "kind": "switch",
+     "label": "eth0 192.0.2.20",
+     "x": -1,
+     "y": -13,
+     "w": 2,
+     "h": 1,
+     "z": 1,
+     "state": "built",
+     "born": 1764496400.0,
+     "detail": {},
+     "chests": []
+    },
+    {
+     "id": "self:net:port:22",
+     "kind": "port",
+     "label": "sshd :22",
+     "x": 1,
+     "y": -14,
+     "w": 1,
+     "h": 1,
+     "z": 2,
+     "state": "threat",
+     "born": 1764496400.0,
+     "detail": {},
+     "chests": [
+      "chest-0001"
+     ]
+    },
+    {
+     "id": "self:net:port:8090",
+     "kind": "port",
+     "label": "python3 :8090",
+     "x": 2,
+     "y": -12,
+     "w": 1,
+     "h": 1,
+     "z": 2,
+     "state": "built",
+     "born": 1764496400.0,
+     "detail": {},
+     "chests": []
+    },
+    {
+     "id": "self:net:port:5432",
+     "kind": "port",
+     "label": "postgres :5432",
+     "x": -2,
+     "y": -11,
+     "w": 1,
+     "h": 1,
+     "z": 2,
+     "state": "warn",
+     "born": 1764496400.0,
+     "detail": {},
+     "chests": [
+      "chest-0002"
+     ]
+    },
+    {
+     "id": "self:net:rack1",
+     "kind": "rack",
+     "label": "routes 4",
+     "x": 0,
+     "y": -10,
+     "w": 2,
+     "h": 1,
+     "z": 2,
+     "state": "built",
+     "born": 1764496400.0,
+     "detail": {},
+     "chests": []
+    },
+    {
+     "id": "self:net:gw",
+     "kind": "gateway",
+     "label": "gw 192.0.2.1",
+     "x": 3,
+     "y": -15,
+     "w": 1,
+     "h": 1,
+     "z": 3,
+     "state": "ghost",
+     "born": 1764496400.0,
+     "detail": {},
+     "chests": []
+    }
+   ],
+   "unknowns": [
+    {
+     "x": -2,
+     "y": -15
+    },
+    {
+     "x": 3,
+     "y": -9
+    }
+   ]
+  },
+  {
+   "id": "self:filesystem",
+   "host": "self",
+   "kind": "filesystem",
+   "label": "FILESYSTEM",
+   "sub": "DIR_ROOT",
+   "state": "mapping",
+   "progress": 0.38,
+   "rect": {
+    "x": -17,
+    "y": -9,
+    "w": 8,
+    "h": 7
+   },
+   "shape": "plate",
+   "buildings": [
+    {
+     "id": "self:fs:root",
+     "kind": "folder",
+     "label": "/",
+     "x": -15,
+     "y": -7,
+     "w": 1,
+     "h": 1,
+     "z": 1,
+     "state": "built",
+     "born": 1764496400.0,
+     "detail": {},
+     "chests": []
+    },
+    {
+     "id": "self:fs:etc",
+     "kind": "folder",
+     "label": "/etc",
+     "x": -13,
+     "y": -8,
+     "w": 1,
+     "h": 1,
+     "z": 1,
+     "state": "built",
+     "born": 1764496400.0,
+     "detail": {},
+     "chests": []
+    },
+    {
+     "id": "self:fs:home",
+     "kind": "folder",
+     "label": "/home",
+     "x": -13,
+     "y": -6,
+     "w": 1,
+     "h": 1,
+     "z": 1,
+     "state": "built",
+     "born": 1764496400.0,
+     "detail": {},
+     "chests": []
+    },
+    {
+     "id": "self:fs:var",
+     "kind": "folder",
+     "label": "/var",
+     "x": -13,
+     "y": -4,
+     "w": 1,
+     "h": 1,
+     "z": 1,
+     "state": "ghost",
+     "born": 1764496400.0,
+     "detail": {},
+     "chests": []
+    },
+    {
+     "id": "self:fs:disk1",
+     "kind": "disk",
+     "label": "nvme0n1 1.8T",
+     "x": -16,
+     "y": -4,
+     "w": 2,
+     "h": 2,
+     "z": 2,
+     "state": "built",
+     "born": 1764496400.0,
+     "detail": {
+      "use": "71%"
+     },
+     "chests": []
+    },
+    {
+     "id": "self:fs:racks",
+     "kind": "rack",
+     "label": "packages 408",
+     "x": -11,
+     "y": -8,
+     "w": 2,
+     "h": 1,
+     "z": 3,
+     "state": "built",
+     "born": 1764496400.0,
+     "detail": {},
+     "chests": []
+    },
+    {
+     "id": "self:fs:shadow",
+     "kind": "file",
+     "label": "/etc/shadow",
+     "x": -11,
+     "y": -5,
+     "w": 1,
+     "h": 1,
+     "z": 1,
+     "state": "secure",
+     "born": 1764496400.0,
+     "detail": {},
+     "chests": [
+      "chest-0004"
+     ]
+    }
+   ],
+   "unknowns": [
+    {
+     "x": -10,
+     "y": -3
+    }
+   ]
+  },
+  {
+   "id": "self:containers",
+   "host": "self",
+   "kind": "containers",
+   "label": "CONTAINER CLUSTER",
+   "state": "mapping",
+   "progress": 0.25,
+   "rect": {
+    "x": 6,
+    "y": -20,
+    "w": 7,
+    "h": 6
+   },
+   "shape": "plate",
+   "buildings": [
+    {
+     "id": "self:ct:escapish-web",
+     "kind": "container",
+     "label": "escapish-web",
+     "x": 7,
+     "y": -19,
+     "w": 2,
+     "h": 1,
+     "z": 1,
+     "state": "built",
+     "born": 1764496400.0,
+     "detail": {},
+     "chests": []
+    },
+    {
+     "id": "self:ct:socat",
+     "kind": "container",
+     "label": "socat",
+     "x": 7,
+     "y": -17,
+     "w": 2,
+     "h": 1,
+     "z": 1,
+     "state": "threat",
+     "born": 1764496400.0,
+     "detail": {},
+     "chests": [
+      "chest-0005"
+     ]
+    },
+    {
+     "id": "self:ct:webapi",
+     "kind": "container",
+     "label": "web-api",
+     "x": 10,
+     "y": -19,
+     "w": 2,
+     "h": 1,
+     "z": 1,
+     "state": "built",
+     "born": 1764496400.0,
+     "detail": {},
+     "chests": []
+    },
+    {
+     "id": "self:ct:ghost",
+     "kind": "container",
+     "label": "?",
+     "x": 10,
+     "y": -17,
+     "w": 2,
+     "h": 1,
+     "z": 1,
+     "state": "ghost",
+     "born": 1764496400.0,
+     "detail": {},
+     "chests": []
+    }
+   ],
+   "unknowns": [
+    {
+     "x": 12,
+     "y": -16
+    }
+   ]
+  },
+  {
+   "id": "self:services",
+   "host": "self",
+   "kind": "services",
+   "label": "SERVICES",
+   "state": "mapping",
+   "progress": 0.5,
+   "rect": {
+    "x": 6,
+    "y": 0,
+    "w": 7,
+    "h": 7
+   },
+   "shape": "plate",
+   "buildings": [
+    {
+     "id": "self:svc:docker",
+     "kind": "tower",
+     "label": "dockerd",
+     "x": 7,
+     "y": 1,
+     "w": 1,
+     "h": 1,
+     "z": 3,
+     "state": "built",
+     "born": 1764496400.0,
+     "detail": {},
+     "chests": []
+    },
+    {
+     "id": "self:svc:cron",
+     "kind": "process",
+     "label": "cron",
+     "x": 9,
+     "y": 1,
+     "w": 1,
+     "h": 1,
+     "z": 1,
+     "state": "built",
+     "born": 1764496400.0,
+     "detail": {},
+     "chests": []
+    },
+    {
+     "id": "self:svc:python",
+     "kind": "process",
+     "label": "python3 x6",
+     "x": 7,
+     "y": 4,
+     "w": 2,
+     "h": 1,
+     "z": 2,
+     "state": "built",
+     "born": 1764496400.0,
+     "detail": {},
+     "chests": []
+    },
+    {
+     "id": "self:svc:node",
+     "kind": "process",
+     "label": "node x3",
+     "x": 10,
+     "y": 4,
+     "w": 1,
+     "h": 1,
+     "z": 2,
+     "state": "warn",
+     "born": 1764496400.0,
+     "detail": {},
+     "chests": [
+      "chest-0006"
+     ]
+    },
+    {
+     "id": "self:svc:pg",
+     "kind": "tower",
+     "label": "postgres",
+     "x": 11,
+     "y": 2,
+     "w": 1,
+     "h": 1,
+     "z": 2,
+     "state": "built",
+     "born": 1764496400.0,
+     "detail": {},
+     "chests": []
+    }
+   ],
+   "unknowns": [
+    {
+     "x": 12,
+     "y": 6
+    }
+   ]
+  },
+  {
+   "id": "n1:neighbor",
+   "host": "n1",
+   "kind": "neighbor",
+   "label": "192.0.2.11",
+   "sub": "ANALYZING SUB-NET",
+   "state": "ghost",
+   "progress": 0.05,
+   "rect": {
+    "x": 18,
+    "y": -12,
+    "w": 8,
+    "h": 8
+   },
+   "shape": "plate",
+   "buildings": [
+    {
+     "id": "n1:port:8888",
+     "kind": "port",
+     "label": "http :8888",
+     "x": 20,
+     "y": -10,
+     "w": 1,
+     "h": 1,
+     "z": 2,
+     "state": "ghost",
+     "born": 1764496400.0,
+     "detail": {},
+     "chests": []
+    },
+    {
+     "id": "n1:rack",
+     "kind": "rack",
+     "label": "?",
+     "x": 22,
+     "y": -8,
+     "w": 2,
+     "h": 2,
+     "z": 3,
+     "state": "ghost",
+     "born": 1764496400.0,
+     "detail": {},
+     "chests": []
+    },
+    {
+     "id": "n1:tower",
+     "kind": "tower",
+     "label": "?",
+     "x": 19,
+     "y": -7,
+     "w": 1,
+     "h": 1,
+     "z": 4,
+     "state": "ghost",
+     "born": 1764496400.0,
+     "detail": {},
+     "chests": []
+    }
+   ],
+   "unknowns": [
+    {
+     "x": 24,
+     "y": -11
+    },
+    {
+     "x": 21,
+     "y": -6
+    }
+   ]
+  }
+ ],
+ "links": [
+  {
+   "id": "l-k-net",
+   "from": "self:kernel",
+   "to": "self:network",
+   "kind": "conduit",
+   "state": "active",
+   "points": [
+    {
+     "x": 0,
+     "y": -4
+    },
+    {
+     "x": 0,
+     "y": -8
+    }
+   ]
+  },
+  {
+   "id": "l-k-fs",
+   "from": "self:kernel",
+   "to": "self:filesystem",
+   "kind": "conduit",
+   "state": "active",
+   "points": [
+    {
+     "x": -4,
+     "y": -1
+    },
+    {
+     "x": -9,
+     "y": -1
+    },
+    {
+     "x": -9,
+     "y": -4
+    }
+   ]
+  },
+  {
+   "id": "l-net-ct",
+   "from": "self:network",
+   "to": "self:containers",
+   "kind": "conduit",
+   "state": "active",
+   "points": [
+    {
+     "x": 4,
+     "y": -14
+    },
+    {
+     "x": 6,
+     "y": -17
+    }
+   ]
+  },
+  {
+   "id": "l-k-svc",
+   "from": "self:kernel",
+   "to": "self:services",
+   "kind": "conduit",
+   "state": "active",
+   "points": [
+    {
+     "x": 4,
+     "y": 1
+    },
+    {
+     "x": 6,
+     "y": 1
+    }
+   ]
+  },
+  {
+   "id": "l-net-n1",
+   "from": "self:network",
+   "to": "n1:neighbor",
+   "kind": "wire",
+   "state": "ghost",
+   "points": [
+    {
+     "x": 4,
+     "y": -12
+    },
+    {
+     "x": 18,
+     "y": -12
+    }
+   ]
+  },
+  {
+   "id": "l-threat",
+   "from": "self:containers",
+   "to": "self:net:port:22",
+   "kind": "threat",
+   "state": "active",
+   "points": [
+    {
+     "x": 8,
+     "y": -17
+    },
+    {
+     "x": 1.5,
+     "y": -13.5
+    }
+   ]
+  }
+ ],
+ "agents": [
+  {
+   "id": "agent-01",
+   "name": "CVE GREMLIN",
+   "role": "fs",
+   "persona": "cve_gremlin",
+   "x": -14,
+   "y": -6.5,
+   "facing": "ne",
+   "state": "probing",
+   "bubble": "ls /etc",
+   "district": "self:filesystem",
+   "mapping": 0.38,
+   "thought": "The package rack is mapped; /var is still dark. Listing /var next to find logs and spools."
+  },
+  {
+   "id": "agent-02",
+   "name": "NOODLE",
+   "role": "net",
+   "persona": "noodle",
+   "x": 2.5,
+   "y": -12.5,
+   "facing": "ne",
+   "state": "thinking",
+   "bubble": "???",
+   "district": "self:network",
+   "mapping": 0.14,
+   "thought": "sshd on :22 listens on 0.0.0.0 with password auth. Checking whether the gateway answers."
+  },
+  {
+   "id": "agent-03",
+   "name": "DAEMON FAMILIAR",
+   "role": "os",
+   "persona": "daemon_familiar",
+   "x": 0,
+   "y": 0,
+   "facing": "se",
+   "state": "thinking",
+   "bubble": "???",
+   "district": "self:kernel",
+   "mapping": 0.45,
+   "thought": "214 modules loaded; 3 are out-of-tree. Comparing against the running kernel's signing state."
+  },
+  {
+   "id": "agent-04",
+   "name": "ENV VAR HOARDER",
+   "role": "svc",
+   "persona": "env_var_hoarder",
+   "x": 9,
+   "y": -16,
+   "facing": "sw",
+   "state": "walking",
+   "bubble": null,
+   "district": "self:containers",
+   "mapping": 0.25,
+   "thought": "Two containers mount the Docker socket. Inspecting the rest for privileged flags."
+  }
+ ],
+ "chests": [
+  {
+   "id": "chest-0001",
+   "severity": "high",
+   "status": "new",
+   "title": "SSH accepts password logins on every interface",
+   "district": "self:network",
+   "building": "self:net:port:22",
+   "evidence": "PasswordAuthentication yes   (/etc/ssh/sshd_config:58)\nLISTEN 0.0.0.0:22",
+   "explain": "Anyone who can reach this machine can try to guess passwords for any account.",
+   "fix": "Set `PasswordAuthentication no` in /etc/ssh/sshd_config, then `systemctl reload ssh`.",
+   "cve": null,
+   "found_at": 1764499880.0,
+   "justification": null
+  },
+  {
+   "id": "chest-0002",
+   "severity": "medium",
+   "status": "opened",
+   "title": "Postgres listens beyond localhost",
+   "district": "self:network",
+   "building": "self:net:port:5432",
+   "evidence": "LISTEN 0.0.0.0:5432 (postgres, pid 1442)",
+   "explain": "Your database is reachable from the LAN. If credentials are weak, data is exposed.",
+   "fix": "Set `listen_addresses = 'localhost'` in postgresql.conf, or firewall 5432.",
+   "cve": null,
+   "found_at": 1764499100.0,
+   "justification": null
+  },
+  {
+   "id": "chest-0003",
+   "severity": "low",
+   "status": "new",
+   "title": "3 out-of-tree kernel modules loaded",
+   "district": "self:kernel",
+   "building": "self:k:mods",
+   "evidence": "nvidia, nvidia_uvm, vboxdrv  (/proc/modules, taint=4097)",
+   "explain": "Out-of-tree modules run with full kernel power and are not reviewed upstream.",
+   "fix": "Keep them updated with your driver vendor; remove any you no longer use.",
+   "cve": null,
+   "found_at": 1764497000.0,
+   "justification": null
+  },
+  {
+   "id": "chest-0004",
+   "severity": "info",
+   "status": "verified",
+   "title": "/etc/shadow is not world-readable",
+   "district": "self:filesystem",
+   "building": "self:fs:shadow",
+   "evidence": "-rw-r----- root shadow /etc/shadow",
+   "explain": "Password hashes are protected. Good.",
+   "fix": "Nothing to do.",
+   "cve": null,
+   "found_at": 1764495000.0,
+   "justification": null
+  },
+  {
+   "id": "chest-0005",
+   "severity": "critical",
+   "status": "new",
+   "title": "Container can reach the Docker socket",
+   "district": "self:containers",
+   "building": "self:ct:socat",
+   "evidence": "/var/run/docker.sock mounted into container 'socat'",
+   "explain": "Whoever controls this container controls Docker, and therefore the whole host.",
+   "fix": "Remove the docker.sock bind mount, or use a socket proxy with a read-only allowlist.",
+   "cve": null,
+   "found_at": 1764499940.0,
+   "justification": null
+  },
+  {
+   "id": "chest-0006",
+   "severity": "medium",
+   "status": "fix_pending",
+   "title": "node v26.12.1 has a known advisory",
+   "district": "self:services",
+   "building": "self:svc:node",
+   "evidence": "node --version -> v26.12.1 ; OSV: GHSA-xxxx-xxxx",
+   "explain": "A published vulnerability affects this runtime version.",
+   "fix": "Upgrade node to the patched release.",
+   "cve": "CVE-2026-0001",
+   "found_at": 1764493000.0,
+   "justification": null
+  }
+ ],
+ "stats": {
+  "facts": 212,
+  "buildings": 37,
+  "open_threats": 4,
+  "secured": 1,
+  "hosts": 2
+ }
+}

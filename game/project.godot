@@ -1,0 +1,21 @@
+; Engine: Godot 4.7 — Escapish. Keep this file minimal; the editor manages it.
+config_version=5
+
+[application]
+
+config/name="Escapish"
+run/main_scene="res://scenes/blueprint.tscn"
+config/features=PackedStringArray("4.7")
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+; M10b: stretch mode DISABLED (explicit): the web canvas is 1:1 with the
+; browser window - no fixed-size letterbox, no aspect-locked scaling. The
+; price of that is that the UI must reflow itself on resize: the v1 client
+; (scripts/blueprint_main.gd) listens to root size_changed and re-lays out.
+; (Godot's default is "disabled" too - this pins the choice so a future
+; editor save can't silently flip it back to a fixed 1280x720 canvas.)
+window/stretch/mode="disabled"
+window/stretch/aspect="ignore"

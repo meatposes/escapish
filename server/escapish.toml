@@ -1,0 +1,116 @@
+# Escapish world server config. Every key is optional; defaults shown.
+# Override the path with ESCAPISH_CONFIG=/path/to/file.toml
+# This file is never modified. The in-game Settings menu saves your changes to
+# ~/.config/escapish/settings.json (or $ESCAPISH_CONFIG_DIR/settings.json),
+# which wins over this file and --config; CLI flags win over everything.
+
+# Where the world is saved (survives restarts; delete it to start over).
+# Default: ~/.local/share/escapish/world.json
+# data_path = "~/.local/share/escapish/world.json"
+
+# Agent pace multiplier: 1.0 = idle-game speed, 0.3 = brisk demo, 3.0 = lazy.
+pace = 1.0
+
+# Which crew may run. Founding party: fs (CVE Gremlin), net (Noodle), os (Daemon
+# Familiar), svc (Env Var Hoarder). Specialists join when their trigger fires:
+# tls (TLS Tortoise), sched (Cron Cuckoo), patch (Patch Owl), logs (Log Moth),
+# reaper (Zombie Process). Remove a role to keep that character out.
+roles = ["fs", "net", "os", "svc", "tls", "sched", "patch", "logs", "reaper"]
+
+# --- CVE research (OSV.dev, read-only, no key) -----------------------------
+research = true
+# Re-check the whole package inventory against OSV every N seconds.
+research_every = 43200
+
+# --- Neighbor discovery ----------------------------------------------------
+# Passive discovery (ARP table, gateway, live peers) is always jailed to the
+# subnets below. Set neighbors = false to stay on this machine only.
+neighbors = true
+# Light active discovery: plain TCP connects to a short port list, slow
+# sweep of the allowed subnets (never larger than a /22). No raw packets,
+# no payloads, no login attempts.
+active_scan = true
+# Re-sweep the subnets every N seconds.
+sweep_every = 21600
+# Allowed subnets. Empty = the private LANs this machine is ON (from its
+# routes; docker/virtual bridges and Tailscale CGNAT excluded).
+# Example:
+# subnets = ["10.44.0.0/24", "192.168.1.0/24"]
+subnets = []
+
+# --- Multiplayer: find and pair with other Escapish games on the network ----
+# Games broadcast a small UDP beacon and pair only after BOTH humans confirm the
+# same 6-digit code. Once paired they share their whole world (docs/PEERS.md).
+[peers]
+enabled = true
+# port = 8098            # UDP beacon + TCP peer protocol (separate from the main API)
+# bind = ""              # default: this machine's LAN address
+# name = ""              # default: hostname
+# seeds = ["10.44.0.42:8098"]   # games to contact directly (routed networks, testing)
+
+# --- Agentic layer: explorer brains, the Referee, learned tests (docs/AGENTIC.md)
+# Needs the LLM brain below (with a key). Characters think between their
+# catalog probes and propose NEW probes and tests; REF HOUND researches each
+# one (man pages, web search, OSV) and rules; questions come to you.
+# Safety tiers: T1 jail-valid probes run automatically; T2 novel read-only
+# probes run only inside a read-only Docker sandbox; T3 network-touching (or
+# unsandboxable) probes ALWAYS need your approval. Prescreen blocks are final.
+[agentic]
+enabled = true
+# referee = (default) read-only T0-T2 probes run after REF HOUND approves; T2 only inside the
+#           read-only, network-less sandbox; T3 (network / no sandbox, e.g. Windows) still needs you
+# ask     = T2 needs the Referee's approve AND yours the first time ("always" remembers it)
+# off     = deterministic crew only
+autonomy = "referee"
+# SearXNG instance (JSON API) the Referee searches. Only titles/snippets/URLs are read.
+# Empty = web search OFF (the rest of the agentic layer works without it).
+# Self-hosting? Point it at your own instance, e.g. "http://192.0.2.10:8888".
+search_url = ""
+# Image for the read-only sandbox (needs coreutils chroot --userspec + timeout). Never pulled automatically.
+sandbox_image = "python:3.13-slim"
+# Extra host directories to hide inside the sandbox. The data dirs (Escapish config, ~/.ssh,
+# ~/.gnupg, ~/.aws, ~/.config/gcloud, ~/.kube, ~/.docker, /root, /var/lib/docker, browser
+# profiles) plus ~ and /tmp are always hidden; this list can ADD masks, never remove those.
+# sandbox_mask = ["/srv/secrets"]
+# Budgets (per character unless noted).
+brain_steps_per_hour = 12
+proposals_per_hour = 6
+max_open_proposals = 3
+referee_calls_per_hour = 20      # the Referee, total
+learned_every = 3600             # seconds between re-runs of each learned test
+
+# --- LLM brain (optional) ---------------------------------------------------
+# Any OpenAI-compatible chat endpoint. Gives the characters a voice and powers
+# "ASK" on chests. Without it, everything still works (deterministic agents).
+# The brain is OFF by default: set url + model below (or use the in-game
+# SETTINGS menu, which has a Test button), and add a key if your provider needs one.
+#   Ollama             : url = "http://localhost:11434/v1", model = "qwen3:8b", api_key_env = ""
+#   OpenAI             : url = "https://api.openai.com/v1", model = "gpt-5-mini", api_key_env = "OPENAI_API_KEY"
+#   Anthropic (compat) : url = "https://api.anthropic.com/v1", model = "claude-haiku-5-5", api_key_env = "ANTHROPIC_API_KEY"
+# Env overrides: ESCAPISH_LLM_URL, ESCAPISH_LLM_MODEL, ESCAPISH_LLM_KEY_ENV.
+[llm]
+enabled = false
+url = ""
+# model = ""   # the model name your endpoint serves, e.g. "llama3.1"
+# NAME of the environment variable holding the key (the key itself stays out of this file).
+# api_key_env = "MY_LLM_KEY"
+# Or a file holding the key on its first line (chmod 600). Used when the env var is empty.
+api_key_file = "~/.config/escapish/llm.key"
+# api_key = ""            # inline key - only if you can't use an env var or file
+timeout = 60
+max_calls_per_min = 8
+
+# Extra request fields passed straight to the endpoint (provider-specific).
+# vLLM Qwen-style reasoning models: switch thinking off so the characters
+# answer quickly. Not needed for OpenAI/Anthropic. To enable, uncomment:
+# [llm.extra]
+# chat_template_kwargs = { enable_thinking = false }
+
+
+# --- Rulebook (docs/GAME_SYSTEMS.md §4) -------------------------------------
+# REF HOUND reviews the metrics every N hours and drafts amendments. Severity
+# changes always wait for you; only minor ones (refresh tuning within 5 min..24 h,
+# playbook wording) may auto-apply, and only when auto_apply_minor = true.
+[rulebook]
+auto_apply_minor = false
+review_every_hours = 24

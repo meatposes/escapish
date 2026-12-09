@@ -1,0 +1,133 @@
+{
+  "id": "midnight-city",
+  "name": "Midnight City (16-bit Genesis)",
+  "version": 1,
+  "description": "Direction B (PALETTE.md): 16-bit Genesis/FF2 - curated 16-bit neon, dithered shading, soft glow halos, CRT scanline texture, cyberpunk night city. The DEFAULT pack. Presentation-only: rules, costs, state and scoring never change.",
+  "palette": {
+    "bg": "#0A0A18",
+    "text": "#F4F4FF",
+    "accent": "#2EE8FF",
+    "neon_cyan": "#2EE8FF",
+    "neon_magenta": "#FF3D9E",
+    "neon_amber": "#FFB300",
+    "neon_green": "#3DFF8F",
+    "neon_violet": "#9B5BFF",
+    "board_bg": "#0A0A18",
+    "hud_bg": "#1B2A5A",
+    "hud_frame": "#2EE8FF",
+    "hud_frame_inner": "#2A3A6A",
+    "hud_header_bg": "#1B2A5A",
+    "hud_header_border": "#2EE8FF",
+    "hud_header_text": "#2EE8FF",
+    "hud_text": "#F4F4FF",
+    "hud_text_dim": "#2A3A6A",
+    "menu_bg": "#0A0A18",
+    "menu_row": "#1B2A5A",
+    "menu_row_selected": "#2A3A6A",
+    "menu_row_frame": "#2A3A6A",
+    "menu_row_frame_selected": "#2EE8FF",
+    "menu_note": "#7DF3FF",
+    "menu_hint": "#2A3A6A",
+    "menu_start_bg": "#FF3D9E",
+    "menu_start_bg_hover": "#FF7AC0",
+    "menu_start_bg_pressed": "#C42F7B",
+    "menu_start_text": "#F4F4FF",
+    "tile_outline": "#05050E",
+    "board_grid": "#2EE8FF38",
+    "badge_llm": "#2EE8FF",
+    "badge_stub": "#2A3A6A",
+    "think_bg": "#0A0A18F0",
+    "think_border": "#3DFF8F",
+    "think_header": "#3DFF8F",
+    "think_text": "#3DFF8F",
+    "think_placeholder": "#2A3A6A",
+    "tooltip_bg": "#0A0A18F0",
+    "tooltip_border": "#2EE8FF",
+    "splitter": "#2A3A6A",
+    "splitter_grip": "#2EE8FFE6",
+    "scanline": "#00000014",
+    "vignette": "#05050E",
+    "zone_process": "#3DFF8F",
+    "zone_filesystem": "#FFB300",
+    "zone_network": "#2EE8FF",
+    "zone_wall": "#FF3D9E",
+    "zone_unknown": "#9B5BFF",
+    "fog_top": "#141824",
+    "fog_side_right": "#0E111C",
+    "fog_side_left": "#0A0C14",
+    "fog_glyph": "#7DF3FFE6",
+    "fog_noise": "#7DF3FF66",
+    "content_bug": "#FF3D9E",
+    "content_secret": "#FFB300",
+    "content_scenery": "#2A3A6A",
+    "seat_p1": "#FFB300",
+    "seat_p2": "#2EE8FF",
+    "feed_p1": "#FFB300",
+    "feed_p2": "#7DF3FF",
+    "feed_system": "#2A3A6A",
+    "evidence_on": "#3DFF8F",
+    "evidence_off": "#2A3A6A",
+    "turn_ring": "#2EE8FF",
+    "walk_hint": "#2EE8FF8C",
+    "hover_ring": "#F4F4FFF2",
+    "pawn_outline": "#05050E",
+    "pawn_visor": "#F4F4FFF2",
+    "pawn_shadow": "#0000008C",
+    "pawn_tag": "#F4F4FFF2"
+  },
+  "fonts": {
+    "display": "PixelifySans",
+    "ui": "VT323-Regular",
+    "mono": "FiraCode-Regular"
+  },
+  "assets": {
+    "title": "res://assets/style_packs/midnight-city/title.png",
+    "companion_grid": "res://assets/style_packs/midnight-city/companion_grid.png"
+  },
+  "portraits": {
+    "noodle": {
+      "grid": "companion_grid",
+      "cell": [
+        0,
+        0
+      ]
+    },
+    "cve_gremlin": {
+      "grid": "companion_grid",
+      "cell": [
+        1,
+        0
+      ]
+    },
+    "env_var_hoarder": {
+      "grid": "companion_grid",
+      "cell": [
+        0,
+        1
+      ]
+    },
+    "zombie_process": {
+      "grid": "companion_grid",
+      "cell": [
+        1,
+        1
+      ]
+    },
+    "daemon_familiar": {
+      "grid": "companion_grid",
+      "cell": [
+        0,
+        2
+      ]
+    }
+  },
+  "chrome": {
+    "fx_glow": true,
+    "fx_vignette": true,
+    "board_env": true,
+    "scanlines": true,
+    "font_size": 16,
+    "panel_frame": "double",
+    "header_underline": true
+  }
+}

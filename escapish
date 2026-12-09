@@ -1,0 +1,266 @@
+#!/usr/bin/env bash
+# Escapish launcher. One entry point for every way to run or build the game.
+#
+#   ./escapish serve   [--lan | --bind ADDR] [--port N] [--http] [--config F] [--data F] [--rebuild]
+#                       [--show-admin-link] [--allow-firewall]
+#                       Run the world server + web client. Default: https://127.0.0.1:8099
+#                       --lan binds this machine's LAN address (view from another PC's browser).
+#   ./escapish build   web|linux|windows|docker|all
+#                       web     -> game/dist/web/            (browser client)
+#                       linux   -> game/dist/linux/          (native client + bundled server)
+#                       windows -> game/dist/escapish-windows.zip (escapish.exe + server + embedded Python)
+#                       docker  -> image escapish:latest     (server + web client)
+#   ./escapish docker  [--host-view] [--port N]   build (if needed) and run the container
+#   ./escapish test     server unit tests + Godot headless tests
+#   ./escapish fetch-godot  download + verify + extract the pinned Godot editor & web templates (no unzip)
+#   ./escapish help
+#
+# Env: GODOT=/path/to/godot (default: container/bin/Godot_v4.7.2-stable_linux.x86_64 or `godot` on PATH)
+#      ESCAPISH_LLM_KEY_FILE / ESCAPISH_LLM_URL / ESCAPISH_LLM_MODEL (see server/escapish.toml [llm])
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+GAME="$ROOT/game"
+DIST="$GAME/dist"
+CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/escapish"
+CERTS="${XDG_DATA_HOME:-$HOME/.local/share}/escapish/certs"
+PY_EMBED_VER="3.13.9"
+PY_EMBED_SHA="91d828c2da3a029b41699e918674a0cb379c02cf20dab9c501306885f837402a"
+
+die() { echo "escapish: $*" >&2; exit 1; }
+say() { echo "==> $*"; }
+
+godot_bin() {
+	if [ -n "${GODOT:-}" ]; then
+		# a relative GODOT breaks after `cd "$GAME"`: resolve it to absolute
+		if [ -f "$GODOT" ]; then GODOT="$(cd "$(dirname "$GODOT")" && pwd)/$(basename "$GODOT")"; fi
+		echo "$GODOT"; return
+	fi
+	local b="$ROOT/container/bin/Godot_v4.7.2-stable_linux.x86_64"
+	[ -x "$b" ] && { echo "$b"; return; }
+	command -v godot >/dev/null 2>&1 && { command -v godot; return; }
+	die "no Godot 4.7.2 binary (set GODOT=..., or see README: container/bin)"
+}
+
+godot_export() {  # preset outfile
+	local bin; bin="$(godot_bin)"
+	local data="$ROOT/container/godot_data"
+	mkdir -p "$data/godot/export_templates" "$(dirname "$2")"
+	local link="$data/godot/export_templates/4.7.2.stable"
+	[ -e "$link" ] || ln -sfn "$ROOT/container/web_templates" "$link"
+	( cd "$GAME" && "$bin" --headless --import >/dev/null 2>&1 || true
+	  XDG_DATA_HOME="$data" "$bin" --headless --export-release "$1" "$2" 2>&1 | grep -E "ERROR|SCRIPT ERROR|error" | grep -v "^$" || true )
+	[ -s "$2" ] || die "export of '$1' produced no $2"
+}
+
+web_stale() {
+	[ ! -f "$DIST/web/index.html" ] && return 0
+	[ -n "$(find "$GAME/scripts" "$GAME/scenes" "$GAME/assets" "$GAME/content" "$GAME/project.godot" -newer "$DIST/web/index.html" -print -quit 2>/dev/null)" ]
+}
+
+build_web() {
+	say "exporting web client -> game/dist/web"; godot_export "Web" "$DIST/web/index.html"
+	# precompressed copies: the server sends these to browsers that take gzip (40 MB wasm -> ~10 MB)
+	for f in "$DIST/web/index.wasm" "$DIST/web/index.pck" "$DIST/web/index.js"; do
+		[ -f "$f" ] && gzip -9 -k -f "$f"
+	done
+}
+
+# rsync is not guaranteed to exist in the build container; copy a tree with tar
+# (always present) instead. copy_dir SRC DST [exclude...] wipes DST's contents,
+# then copies SRC into it, skipping the given tar --exclude patterns.
+copy_dir() {  # srcdir dstdir [tar-exclude...]
+	local src="$1" dst="$2"; shift 2
+	mkdir -p "$dst"
+	find "$dst" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+	local ex=() e
+	for e in "$@"; do ex+=("--exclude=$e"); done
+	( cd "$src" && tar "${ex[@]}" -cf - . ) | ( cd "$dst" && tar -xf - )
+}
+
+copy_server() {  # destdir
+	copy_dir "$ROOT/server" "$1" '__pycache__' 'tests'
+	mkdir -p "$1/personas" && cp "$GAME/content/companions/"*.json "$1/personas/"
+}
+
+build_linux() {
+	say "exporting native Linux client -> game/dist/linux"
+	godot_export "Linux" "$DIST/linux/escapish.x86_64"
+	copy_server "$DIST/linux/server"
+	say "native Linux build ready: game/dist/linux/escapish.x86_64 (runs its bundled server with python3)"
+}
+
+build_windows() {
+	say "exporting Windows client -> game/dist/windows"
+	godot_export "Windows" "$DIST/windows/escapish.exe"
+	copy_server "$DIST/windows/server"
+	mkdir -p "$CACHE"
+	local zip="$CACHE/python-$PY_EMBED_VER-embed-amd64.zip"
+	if [ ! -f "$zip" ]; then
+		say "downloading embeddable Python $PY_EMBED_VER (Windows x64)"
+		curl -fL -o "$zip.part" "https://www.python.org/ftp/python/$PY_EMBED_VER/python-$PY_EMBED_VER-embed-amd64.zip"
+		mv "$zip.part" "$zip"
+	fi
+	echo "$PY_EMBED_SHA  $zip" | sha256sum -c - >/dev/null || die "embeddable Python checksum mismatch: $zip"
+	rm -rf "$DIST/windows/python"
+	python3 -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$zip" "$DIST/windows/python"
+	cat > "$DIST/windows/escapish-server.cmd" <<'CMD'
+@echo off
+rem Run only the Escapish world server (no window) - e.g. to view this PC's map from another machine's browser.
+rem Usage: escapish-server.cmd [PORT] [--bind ADDR] [--allow-firewall] | --self-check   (default 127.0.0.1:8099; plain HTTP)
+cd /d "%~dp0"
+python\python.exe server\world_server.py %* --dir web
+CMD
+	mkdir -p "$DIST/windows/docs"
+	cp "$ROOT/docs/AGENTIC.md" "$ROOT/docs/PEERS.md" "$ROOT/docs/GAME_SYSTEMS.md" \
+	   "$ROOT/docs/SECURITY.md" "$ROOT/docs/DEVELOPMENT.md" "$DIST/windows/docs/"
+	if [ -d "$DIST/web" ]; then copy_dir "$DIST/web" "$DIST/windows/web"; fi
+	cat > "$DIST/windows/README.txt" <<'TXT'
+ESCAPISH for Windows
+====================
+Double-click escapish.exe. It starts the bundled world server (server\ + python\) and
+its crew starts mapping THIS PC: Defender, firewall, RDP, SMB, users, services,
+scheduled tasks, listening ports, updates, and your LAN neighbors.
+Everything is read-only. Nothing is changed on your system.
+
+Connect to another machine instead: escapish.exe --server=https://<server-ip>:8099
+  (or use the CONNECT screen; tick "trust self-signed certificate" for LAN servers).
+
+Settings: use the in-game SETTINGS page. It saves to %USERPROFILE%\.config\escapish\
+settings.json, which SURVIVES copying a new zip over this folder. Do NOT hand-edit
+server\escapish.toml: an update overwrites it. Your world is saved in
+%USERPROFILE%\.local\share\escapish\world.json
+Some checks (Security log, BitLocker) need the game to run as Administrator. They are skipped otherwise.
+
+Self-check (run this first, on this PC, from a command prompt in this folder):
+    escapish-server.cmd --self-check
+It runs every probe once (read-only), checks the environment (config folder,
+Docker sandbox, LLM endpoint, search, peer port), prints a table and writes the
+full report to  %USERPROFILE%\.config\escapish\selfcheck.json
+Exit code 0 = all critical items pass; 1 = a critical item failed (the table says
+which); 2 = the report could not be written. It does not start the game.
+
+Admin link from other devices:  http://<this PC's LAN IP>:8099  with the admin
+token as the X-Escapish-Admin header (token file: %USERPROFILE%\.config\escapish\
+admin.token). On THIS PC the admin link works without a token.
+
+Server log after a restart: the first start (double-click, or escapish-server.cmd)
+prints to its console window as usual. After a restart (Settings -> Restart, or the
+server restarting itself) it runs in the background with no console window, so from
+then on it writes its log to  %USERPROFILE%\.config\escapish\server.log
+(rotated at about 1 MB: server.log.1, .2, .3; the oldest is dropped). The admin
+token is never written to the log.
+
+Multiplayer across subnets: UDP discovery only reaches your local subnet. If the
+other game is on another subnet (e.g. this PC is 192.0.2.x, the other 198.51.100.20),
+add it as a seed: Settings -> MULTIPLE-PLAYER -> Seeds -> "198.51.100.20:8098",
+then pair with the 6-digit code as usual.
+If the other game still cannot reach this PC, Windows Firewall is probably
+blocking the peer port: run  escapish-server.cmd 8099 --allow-firewall  once
+(needs an Administrator prompt) to allow it.
+
+Reference docs: docs\   (AGENTIC, PEERS, GAME_SYSTEMS, SECURITY, DEVELOPMENT)
+TXT
+	( cd "$DIST" && rm -f escapish-windows.zip && python3 -c "
+import os, zipfile
+with zipfile.ZipFile('escapish-windows.zip', 'w', zipfile.ZIP_DEFLATED) as z:
+    for base, _, files in os.walk('windows'):
+        for f in files:
+            p = os.path.join(base, f); z.write(p, os.path.join('escapish', os.path.relpath(p, 'windows')))
+" )
+	say "Windows bundle ready: game/dist/escapish-windows.zip ($(du -h "$DIST/escapish-windows.zip" | cut -f1))"
+}
+
+build_docker() {
+	web_stale && build_web
+	command -v docker >/dev/null || die "docker not found"
+	say "building image escapish:latest"
+	docker build -t escapish:latest -f "$ROOT/Dockerfile" "$ROOT"
+}
+
+lan_ip() { ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1; }
+
+ensure_cert() {  # ip
+	local crt="$CERTS/escapish.crt" key="$CERTS/escapish.pem"
+	mkdir -p "$CERTS"
+	if [ -f "$crt" ] && openssl x509 -in "$crt" -noout -ext subjectAltName 2>/dev/null | grep -q "IP Address:$1\b"; then return; fi
+	command -v openssl >/dev/null || die "openssl needed for HTTPS (or pass --http)"
+	say "creating self-signed certificate for $1 -> $CERTS"
+	openssl req -x509 -newkey rsa:2048 -nodes -days 825 -subj "/CN=escapish" \
+		-addext "subjectAltName=IP:$1,IP:127.0.0.1,DNS:localhost" -keyout "$key" -out "$crt" 2>/dev/null
+	chmod 600 "$key"
+}
+
+cmd_serve() {
+	local port=8099 bind=127.0.0.1 tls=1 rebuild=0 extra=()
+	while [ $# -gt 0 ]; do
+		case "$1" in
+			--lan) bind="$(lan_ip)"; [ -n "$bind" ] || die "couldn't detect a LAN address; use --bind"; shift ;;
+			--bind) bind="$2"; shift 2 ;;
+			--port) port="$2"; shift 2 ;;
+			--http) tls=0; shift ;;
+			--rebuild) rebuild=1; shift ;;
+			--allow-firewall) extra+=(--allow-firewall); shift ;;
+			--show-admin-link) extra+=(--show-admin-link); shift ;;
+			--config|--data) extra+=("$1" "$2"); shift 2 ;;
+			*) die "serve: unknown option $1" ;;
+		esac
+	done
+	if [ "$rebuild" = 1 ] || web_stale; then build_web; fi
+	local args=("$port" --bind "$bind" --dir "$DIST/web" "${extra[@]}")
+	if [ "$tls" = 1 ]; then
+		ensure_cert "$bind"
+		args+=(--tls-cert "$CERTS/escapish.crt" --tls-key "$CERTS/escapish.pem")
+		say "open https://$bind:$port/  (self-signed: accept the browser warning once)"
+	else
+		say "open http://$bind:$port/  (plain HTTP: the web client needs HTTPS unless on localhost)"
+	fi
+	[ "$bind" != 127.0.0.1 ] && echo "    NOTE: anyone who can reach $bind:$port can view the map and triage chests; settings,
+          approvals and pairing need the admin link (printed on first run; later: --show-admin-link; token in ~/.config/escapish/admin.token)."
+	exec python3 "$ROOT/server/world_server.py" "${args[@]}"
+}
+
+cmd_docker() {
+	local port=8099 hostview=0
+	while [ $# -gt 0 ]; do
+		case "$1" in
+			--host-view) hostview=1; shift ;;
+			--port) port="$2"; shift 2 ;;
+			*) die "docker: unknown option $1" ;;
+		esac
+	done
+	docker image inspect escapish:latest >/dev/null 2>&1 || build_docker
+	local run=(docker run --rm -it --name escapish -v escapish-data:/data -e ESCAPISH_TLS=1)
+	[ -f "$HOME/.config/escapish/llm.key" ] && run+=(-v "$HOME/.config/escapish/llm.key:/run/secrets/llm.key:ro" -e ESCAPISH_LLM_KEY_FILE=/run/secrets/llm.key)
+	# the brain ships OFF; only forward an endpoint the user actually set
+	[ -n "$ESCAPISH_LLM_URL" ] && run+=(-e "ESCAPISH_LLM_URL=$ESCAPISH_LLM_URL")
+	if [ "$hostview" = 1 ]; then
+		say "host-view: the crew sees the HOST's processes and network (pid+net namespaces), files stay the container's"
+		run+=(--pid=host --network=host -e ESCAPISH_PORT="$port")
+	else
+		say "sandbox: the crew maps the container itself"
+		run+=(-p "$port:8099" --add-host=host.docker.internal:host-gateway)
+	fi
+	say "open https://<this-host>:$port/"
+	exec "${run[@]}" escapish:latest
+}
+
+cmd_test() {
+	say "server tests"; python3 -m unittest discover -s "$ROOT/server/tests"
+	say "client tests"; local bin; bin="$(godot_bin)"
+	( cd "$GAME" && "$bin" --headless --import >/dev/null 2>&1 || true; "$bin" --headless -s res://tests/test_blueprint.gd )
+}
+
+case "${1:-help}" in
+	serve) shift; cmd_serve "$@" ;;
+	build) shift
+		case "${1:-}" in
+			web) build_web ;; linux) build_linux ;; windows) build_windows ;; docker) build_docker ;;
+			all) build_web; build_linux; build_windows; build_docker ;;
+			*) die "build web|linux|windows|docker|all" ;;
+		esac ;;
+	docker) shift; cmd_docker "$@" ;;
+	test) cmd_test ;;
+	fetch-godot) python3 "$ROOT/scripts/fetch_godot.py" --root "$ROOT" ;;
+	help|-h|--help) awk 'NR>1 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "$0" ;;
+	*) die "unknown command '$1' (try ./escapish help)" ;;
+esac

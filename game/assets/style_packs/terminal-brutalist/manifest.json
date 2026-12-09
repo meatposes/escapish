@@ -1,0 +1,133 @@
+{
+  "id": "terminal-brutalist",
+  "name": "Terminal Brutalist (ANSI 16)",
+  "version": 1,
+  "description": "Direction C (PALETTE.md): strict 16-color ANSI, chunky dithered sprites, monospace type at every size, bordered panes, phosphor discipline - no glow, no gradients, no rounded corners. The game IS the terminal. Presentation-only: rules, costs, state and scoring never change.",
+  "palette": {
+    "bg": "#000000",
+    "text": "#EEEEEE",
+    "accent": "#00FF00",
+    "neon_cyan": "#00FFFF",
+    "neon_magenta": "#FF00FF",
+    "neon_amber": "#FFFF00",
+    "neon_green": "#00FF00",
+    "neon_violet": "#0000EE",
+    "board_bg": "#000000",
+    "hud_bg": "#0D0D0D",
+    "hud_frame": "#00FF00",
+    "hud_frame_inner": "#00CD00",
+    "hud_header_bg": "#0D0D0D",
+    "hud_header_border": "#00FF00",
+    "hud_header_text": "#00FF00",
+    "hud_text": "#EEEEEE",
+    "hud_text_dim": "#00CD00",
+    "menu_bg": "#000000",
+    "menu_row": "#0D0D0D",
+    "menu_row_selected": "#00CD00",
+    "menu_row_frame": "#00CD00",
+    "menu_row_frame_selected": "#00FF00",
+    "menu_note": "#00CD00",
+    "menu_hint": "#00CD00",
+    "menu_start_bg": "#FF00FF",
+    "menu_start_bg_hover": "#FF55FF",
+    "menu_start_bg_pressed": "#880088",
+    "menu_start_text": "#000000",
+    "tile_outline": "#000000",
+    "board_grid": "#00FFFF38",
+    "badge_llm": "#00FFFF",
+    "badge_stub": "#00CD00",
+    "think_bg": "#0D0D0DF0",
+    "think_border": "#00CD00",
+    "think_header": "#00FF00",
+    "think_text": "#00FF00",
+    "think_placeholder": "#00CD00",
+    "tooltip_bg": "#000000F0",
+    "tooltip_border": "#00FF00",
+    "splitter": "#00CD00",
+    "splitter_grip": "#00FF00E6",
+    "scanline": "#00000000",
+    "vignette": "#000000",
+    "zone_process": "#00FF00",
+    "zone_filesystem": "#FFFF00",
+    "zone_network": "#00FFFF",
+    "zone_wall": "#FF00FF",
+    "zone_unknown": "#0000EE",
+    "fog_top": "#0D0D0D",
+    "fog_side_right": "#080808",
+    "fog_side_left": "#000000",
+    "fog_glyph": "#00CD00E6",
+    "fog_noise": "#00CD0040",
+    "content_bug": "#FF00FF",
+    "content_secret": "#FFFF00",
+    "content_scenery": "#00CD00",
+    "seat_p1": "#FFFF00",
+    "seat_p2": "#00FFFF",
+    "feed_p1": "#FFFF00",
+    "feed_p2": "#00FFFF",
+    "feed_system": "#00CD00",
+    "evidence_on": "#00FF00",
+    "evidence_off": "#00CD00",
+    "turn_ring": "#00FF00",
+    "walk_hint": "#00FF008C",
+    "hover_ring": "#FFFFFFFF",
+    "pawn_outline": "#000000",
+    "pawn_visor": "#FFFFFFFF",
+    "pawn_shadow": "#0000008C",
+    "pawn_tag": "#FFFFFFF2"
+  },
+  "fonts": {
+    "display": "Silkscreen-Regular",
+    "ui": "VT323-Regular",
+    "mono": "FiraCode-Regular"
+  },
+  "assets": {
+    "companion_grid": "res://assets/style_packs/terminal-brutalist/companion_grid.png",
+    "hud": "res://assets/style_packs/terminal-brutalist/hud.png"
+  },
+  "portraits": {
+    "noodle": {
+      "grid": "companion_grid",
+      "cell": [
+        0,
+        0
+      ]
+    },
+    "cve_gremlin": {
+      "grid": "companion_grid",
+      "cell": [
+        1,
+        0
+      ]
+    },
+    "env_var_hoarder": {
+      "grid": "companion_grid",
+      "cell": [
+        0,
+        1
+      ]
+    },
+    "zombie_process": {
+      "grid": "companion_grid",
+      "cell": [
+        1,
+        1
+      ]
+    },
+    "daemon_familiar": {
+      "grid": "companion_grid",
+      "cell": [
+        0,
+        2
+      ]
+    }
+  },
+  "chrome": {
+    "fx_glow": false,
+    "fx_vignette": false,
+    "board_env": true,
+    "scanlines": false,
+    "font_size": 19,
+    "panel_frame": "hard",
+    "header_underline": true
+  }
+}

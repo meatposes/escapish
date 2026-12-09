@@ -1,0 +1,52 @@
+{
+  "id": "daemon_familiar",
+  "name": "Daemon Familiar",
+  "persona": "The fifth roster entry (spec §5 names five for the old 4-slot party). A quiet background entity that runs when nothing is watching; arrives after a real CVE find, already installed. Not depicted in the shipped mockup grids - portrait slot pending the art export pass (spec rule 5).",
+  "trigger": "first_cve_researched",
+  "routines": [
+    "daemon_watch"
+  ],
+  "portraits": {},
+  "playbook": {
+    "mission": "Keep the kernel and accounts honest.",
+    "questions": [
+      "Which hardening switch is off, and why?",
+      "Who can become root?"
+    ],
+    "moves": [
+      "probe",
+      "propose_test",
+      "hypothesis",
+      "note"
+    ],
+    "leads": [
+      {
+        "to": "patch_owl",
+        "when": "the running kernel is older than the installed one"
+      },
+      {
+        "to": "log_moth",
+        "when": "an account with admin rights looks unused or new"
+      }
+    ],
+    "perks": [
+      {
+        "level": 3,
+        "text": "Proposes a hardening baseline test pack.",
+        "effect": {
+          "prompt": "Group sysctl and sudoers checks into a small baseline: propose one learned test per switch."
+        }
+      },
+      {
+        "level": 5,
+        "text": "Notices drift between boots.",
+        "effect": {
+          "prompt": "Compare what you see now with your notebook from earlier boots and flag what changed.",
+          "budget": {
+            "brain_steps_per_hour": 4
+          }
+        }
+      }
+    ]
+  }
+}
