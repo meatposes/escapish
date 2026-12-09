@@ -9,11 +9,16 @@ Every branch is named after a character who could join the crew in a later relea
 | Work | Branch |
 |---|---|
 | Docs tone: say what it does, skip the reassurance; AI and SearXNG are requirements | `sass-squatch` |
+| Automatic releases (Windows zip + Linux build on every merge) | `tag-toad` |
 | CVE triage (KEV, EPSS, distro status) | `zigbee-zombee` |
 
 - Don't reuse a name from the current crew: Noodle, CVE Gremlin, Daemon Familiar, Env Var Hoarder, Cron Cuckoo, TLS Tortoise, Patch Owl, Log Moth, Ref Hound, Zombie Process.
 - Don't reuse a branch name that already exists. Add yours to the table above in the same pull request.
 - Each branch becomes one pull request into `main`.
+
+## Releases happen by themselves
+
+Every merge into `main` that changes the game builds and publishes a release (`.github/workflows/release.yml`): tests, the Windows zip, the Linux build, the next version tag, and a release page with notes made from the merged pull requests. Changes to docs alone do not make a release. `VERSION` holds `MAJOR.MINOR`; the patch number counts up by itself. Edit `VERSION` to start a new series. Never upload builds by hand.
 
 ## Hard rules
 

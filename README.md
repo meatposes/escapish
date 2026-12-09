@@ -185,9 +185,13 @@ Open that link once on the other computer. The game remembers it. Keep the link 
 
 ## Windows
 
-1. Build the Windows app on a Linux computer: `./escapish build windows`. This makes `game/dist/escapish-windows.zip`.
-2. Copy the zip to the Windows computer and unzip it.
+1. Download **[escapish-windows.zip](https://github.com/meatposes/escapish/releases/latest/download/escapish-windows.zip)** from the [latest release](https://github.com/meatposes/escapish/releases/latest).
+2. Unzip it anywhere.
 3. Double-click **escapish.exe**.
+
+Windows will say "Windows protected your PC", because the app isn't code-signed. Click **More info**, then **Run anyway**. Some antivirus tools also flag Godot games by mistake. The release page lists a SHA-256 checksum for each file if you want to check what you downloaded.
+
+To update, unzip the new release over the old folder. Your settings and world are stored elsewhere, so they carry over. Older versions stay on the [releases page](https://github.com/meatposes/escapish/releases).
 
 The app starts its own server. The crew maps that Windows computer and its network. Python is included. You do not need to install anything.
 
@@ -200,6 +204,8 @@ escapish-server.cmd --self-check
 ```
 
 It runs each check once and prints a table of what works. More help is in `README.txt` inside the zip.
+
+Building it yourself instead: on Linux, `./escapish build windows` makes the same zip in `game/dist/`.
 
 To view a game that runs on another computer instead:
 

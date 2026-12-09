@@ -1,0 +1,75 @@
+# Every merge into main that changes the game makes a release, automatically:
+# tests, Windows zip, Linux build, a version tag, and a GitHub Release page.
+#
+# Version numbers: VERSION holds MAJOR.MINOR (e.g. 0.1). Each release adds the
+# next patch number (v0.1.0, v0.1.1, ...). Edit VERSION to start a new series
+# (0.2 -> v0.2.0). Changes to docs alone do not make a release.
+name: release
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
+      - ".github/ISSUE_TEMPLATE/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # all tags, to pick the next version
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Fetch Godot 4.7.2
+        run: ./escapish fetch-godot
+
+      - name: Server and client tests
+        run: ./escapish test
+
+      - name: Build Windows and Linux
+        run: |
+          ./escapish build windows
+          ./escapish build linux
+          mkdir -p out
+          cp game/dist/escapish-windows.zip out/escapish-windows.zip
+          tar -C game/dist -czf out/escapish-linux-x86_64.tar.gz linux
+          (cd out && sha256sum escapish-windows.zip escapish-linux-x86_64.tar.gz > SHA256SUMS.txt)
+
+      - name: Pick the next version
+        id: version
+        run: |
+          base="$(tr -d '[:space:]' < VERSION)"
+          case "$base" in
+            [0-9]*.[0-9]*) ;;
+            *) echo "VERSION must be MAJOR.MINOR, got '$base'"; exit 1 ;;
+          esac
+          last="$(git tag -l "v$base.*" --sort=-v:refname | head -n1)"
+          if [ -z "$last" ]; then n=0; else n=$(( ${last##*.} + 1 )); fi
+          echo "tag=v$base.$n" >> "$GITHUB_OUTPUT"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          gh release create "$TAG" \
+            --target "$GITHUB_SHA" \
+            --title "Escapish $TAG" \
+            --generate-notes \
+            out/escapish-windows.zip out/escapish-linux-x86_64.tar.gz out/SHA256SUMS.txt
