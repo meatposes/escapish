@@ -213,6 +213,45 @@ class PutTests(Base):
         self.assertEqual(d["values"], {"subnets": ["10.1.0.0/24"]})
         self.assertTrue(d["setup_done"])
 
+    def test_save_never_puts_back_old_values_after_the_file_changed(self):
+        # A player's subnet fix kept "coming back": saves write the whole file from memory,
+        # so a hand edit (or a second server process writing the file) must be re-read first.
+        s, cfg, _ = self.make()
+        s.put({"subnets": ["10.0.0.0/8", "192.0.0.0/8"]}, confirm_public=True)
+        other = settings.Settings(base_cfg())      # e.g. a second server process / the Windows app
+        other.put({"subnets": ["10.0.0.0/8", "192.168.0.0/16"]})
+        s.put({"pace": 0.5})                       # an unrelated save in the first process
+        with open(s.path) as f:
+            d = json.load(f)
+        self.assertEqual(d["values"]["subnets"], ["10.0.0.0/8", "192.168.0.0/16"])
+        self.assertEqual(d["values"]["pace"], 0.5)
+        self.assertEqual(s.value("subnets"), ["10.0.0.0/8", "192.168.0.0/16"])
+        self.assertEqual(cfg["subnets"], ["10.0.0.0/8", "192.168.0.0/16"])  # the running game follows too
+
+    def test_hand_edit_survives_the_next_save(self):
+        s, _, _ = self.make()
+        s.put({"subnets": ["10.1.0.0/24"]})
+        with open(s.path) as f:
+            d = json.load(f)
+        d["values"]["subnets"] = ["10.2.0.0/24"]
+        with open(s.path, "w") as f:
+            json.dump(d, f)
+        os.utime(s.path, ns=(1, 1))  # a different mtime even on coarse filesystems
+        s.put({"pace": 0.7})
+        with open(s.path) as f:
+            self.assertEqual(json.load(f)["values"]["subnets"], ["10.2.0.0/24"])
+
+    def test_every_save_is_logged_without_secrets(self):
+        import io, contextlib
+        s, _, _ = self.make()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            s.put({"subnets": ["10.1.0.0/24"], "llm.api_key": "sk-secret-value"})
+        out = buf.getvalue()
+        self.assertIn('subnets: null -> ["10.1.0.0/24"]', out)
+        self.assertIn("llm.api_key: (changed)", out)
+        self.assertNotIn("sk-secret-value", out)
+
     def test_empty_put_finishes_setup(self):
         s, _, _ = self.make()
         self.assertEqual(s.put({"setup_done": True})[0], 200)

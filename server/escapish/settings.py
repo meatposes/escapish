@@ -660,6 +660,7 @@ class Settings:
         try:
             atomic_write(self.path, (json.dumps(doc, indent=2, sort_keys=True) + "\n").encode(), 0o600)
             restrict_to_owner(self.path)
+            self._seen_sig = self._disk_sig()
             return True
         except OSError as e:
             # H37 item 1: the ONE clear warning (values still apply this run
@@ -699,7 +700,29 @@ class Settings:
         self._h34_write_doc(doc)
         return doc
 
+    def _disk_sig(self):
+        """(mtime_ns, size) of settings.json, or None when it is missing."""
+        try:
+            st = os.stat(self.path)
+            return (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return None
+
+    def _reload_if_changed(self):
+        """Saves write the whole file from memory. If settings.json changed since this
+        process last read or wrote it (edited by hand, or written by another server
+        process), re-read it first, so a save never puts old values back. -> True if reloaded."""
+        if self._disk_sig() == getattr(self, "_seen_sig", None):
+            return False
+        print("settings: %s changed on disk since it was loaded; re-reading it before saving" % self.path)
+        self.user, self.kept, self.load_errors = {}, {}, {}
+        self._load()
+        for k, v in self.user.items():
+            set_dotted(self.cfg, k, copy.deepcopy(v))
+        return True
+
     def _load(self):
+        self._seen_sig = self._disk_sig()
         try:
             with open(self.path) as f:
                 d = json.load(f)
@@ -763,6 +786,7 @@ class Settings:
         doc = {"version": SETTINGS_VERSION, "setup_done": True, "saved_at": int(time.time()), "values": values}
         atomic_write(self.path, (json.dumps(doc, indent=2, sort_keys=True) + "\n").encode(), 0o600)
         restrict_to_owner(self.path)
+        self._seen_sig = self._disk_sig()
 
     # ---------------------------------------------------------- wiring
     def attach(self, world=None, brain=None, data_path=None, restart_fn=None):
@@ -930,7 +954,9 @@ class Settings:
             return 400, {"ok": False, "errors": errors, "values": self.values(),
                          "restart_required": self.restart_required()}
         with self.lock:
+            self._reload_if_changed()
             secret = clean.pop("llm.api_key", Ellipsis)
+            before = {k: self.user.get(k) for k in clean}
             new_user = dict(self.user, **clean)
             old_key = Ellipsis
             try:
@@ -946,6 +972,12 @@ class Settings:
                 return 500, {"ok": False, "errors": {"_": "could not save settings (%s)" % type(e).__name__},
                              "values": self.values(), "restart_required": self.restart_required()}
             self.user, self.setup_done = new_user, True
+            changed = ["%s: %s -> %s" % (k, json.dumps(before[k])[:120], json.dumps(clean[k])[:120])
+                       for k in sorted(clean) if before[k] != clean[k]]
+            if changed or secret is not Ellipsis:
+                # an audit line per save, so a setting that "comes back" can be traced (never the key)
+                print("settings: saved " + "; ".join(changed + (["llm.api_key: (changed)"] if secret is not Ellipsis else [])),
+                      flush=True)
             for k in clean:  # H33: a fresh valid value replaces any kept-verbatim copy
                 self.kept.pop(k, None)
                 self.load_errors.pop(k, None)
