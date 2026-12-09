@@ -55,7 +55,10 @@ def _free_port():
 def _mint(dirpath, cn="127.0.0.1"):
     """A real self-signed cert at <dirpath>/escapish.crt + escapish.pem,
     exactly the pair settings.lan_tls_paths() picks up (H16 layout)."""
-    from cryptography import x509
+    try:
+        from cryptography import x509
+    except ImportError:
+        raise unittest.SkipTest("cryptography not installed")
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
     from cryptography.x509.oid import NameOID

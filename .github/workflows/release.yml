@@ -36,6 +36,8 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Test-only dependency (the game itself needs none)
+        run: python3 -m pip install --quiet cryptography
       - name: Fetch Godot 4.7.2
         run: ./escapish fetch-godot
 
