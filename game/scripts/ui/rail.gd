@@ -35,7 +35,7 @@ const TABS := [["crew", "CREW"], ["chests", "CHESTS"], ["addresses", "ADDRESSES"
 const STATUS_COLORS := {
 	"prescreen": "#8aa0b8", "researching": "#b8a8ff", "awaiting_you": "#f0a030", "approved": "#4fe0c0",
 	"running": "#38c8f0", "done": "#3ce08a", "rejected": "#e04030", "denied": "#c07070",
-	"blocked": "#e04030", "expired": "#6a7a8a",
+	"blocked": "#e04030", "not_installed": "#38c8f0", "expired": "#6a7a8a",
 }
 
 var _model: WorldModel = null

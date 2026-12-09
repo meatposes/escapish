@@ -14,9 +14,23 @@ Prompts carry probe output, chest evidence and notes as UNTRUSTED data.
 import json
 import time
 
-from . import checks, layout, llm, referee as referee_mod, vetting
+from . import checks, layout, llm, referee as referee_mod, toolbox, vetting
 
-ACTIONS = ("probe", "finding", "propose_test", "cve_check", "hypothesis", "note", "handoff", "rest")
+ACTIONS = ("probe", "finding", "propose_test", "cve_check", "hypothesis", "note", "handoff", "tools", "rest")
+
+# H46 item 3: which tools each persona's domain cares about - the prompt names the ones
+# that ARE installed, so nobody proposes a run for a binary that is not on the machine.
+DOMAIN_TOOLS = {
+    "net": ("nmap", "curl", "ss", "tcpdump", "nc", "dig"),
+    "fs": ("find", "df", "stat", "lsblk", "mount"),
+    "os": ("ps", "systemctl", "dmesg", "uname", "id"),
+    "svc": ("env", "printenv", "systemctl", "service"),
+    "tls": ("openssl", "curl", "ss"),
+    "sched": ("crontab", "systemctl", "atq"),
+    "patch": ("dpkg", "rpm", "apt-cache", "yum"),
+    "logs": ("journalctl", "grep", "tail"),
+    "reaper": ("ps", "kill", "wait"),
+}
 ROLES = ("fs", "net", "os", "svc", "tls", "sched", "patch", "logs", "reaper", "referee")
 PERSONA_ROLE = {"cve_gremlin": "fs", "noodle": "net", "daemon_familiar": "os", "env_var_hoarder": "svc",
                 "tls_tortoise": "tls", "cron_cuckoo": "sched", "patch_owl": "patch", "log_moth": "logs",
@@ -99,6 +113,9 @@ TOOLS = """Reply with EXACTLY ONE JSON object (no prose, no markdown). Actions:
 {"action":"note","text":"a lesson or open lead for your notebook"}
 {"action":"handoff","to":"<role or persona id, e.g. tls or tls_tortoise>","lead":"a lead for that crewmate"}
    - posts a lead into another character's notebook (e.g. a new service for tls, a package for fs).
+{"action":"tools","names":["nmap","kubectl"]}
+   - an instant, free answer from this machine's inventory: available / not installed / cmd built-in -> use X.
+     No prescreen, no proposal, nothing runs. Check BEFORE proposing any run: a missing tool is a fact, not a block.
 {"action":"rest"}"""
 
 GUIDE = ("Look for NOVEL vectors the built-in catalog doesn't cover yet: configs of the services found, unusual "
@@ -220,11 +237,13 @@ class Explorer:
         U = referee_mod.untrusted
         user = "\n".join([
             "Machine: %s, %s, kernel %s." % (host.get("label"), host.get("os"), host.get("kernel")),
+            "Tools on this machine (inventory):", U("toolbox", self._toolbox_lines(spec), 600),
             "District %s - buildings (facts):" % d.get("label", home),
             U("map facts", "\n".join(facts) or "(nothing mapped yet)", 2500),
             "Open chests here:", U("chests", "\n".join(ch_lines) or "(none)", 1600),
             "Chests with CVEs (candidates for cve_check):", U("cve chests", "\n".join(cve_lines) or "(none)", 1400),
             "Advisories for your role (cve_check by package):", U("advisories", self._advisory_lines(spec), 900),
+            "Tools on this machine (your last tools check):", U("tools answers", self._tool_answer_lines(spec), 500),
             "Your recent outputs:", out_txt,
             "Your notebook:", U("notebook", notes, 1500),
             "Your proposals:", U("proposals", "\n".join(prop_lines) or "(none)", 1200),
@@ -384,6 +403,12 @@ class Explorer:
                 return None, "handoff needs to: one of %s" % "|".join(ROLES)
             if not isinstance(obj.get("lead"), str) or not obj["lead"].strip():
                 return None, "handoff needs a lead"
+        elif act == "tools":
+            names = obj.get("names")
+            if not (isinstance(names, list) and 1 <= len(names) <= 8 and
+                    all(isinstance(n, str) and n.strip() for n in names)):
+                return None, "tools needs names: 1-8 strings"
+            obj["names"] = [n.strip() for n in names]
         return obj, None
 
     # ------------------------------------------------------------ step
@@ -407,6 +432,62 @@ class Explorer:
         self.steps_ok = getattr(self, "steps_ok", 0) + 1
         return self.dispatch(agent, act)
 
+    # ------------------------------------------------------------ tools (H46 item 2)
+    def _tools_ask(self, aid, names):
+        """Instant answer from the inventory: no prescreen, no proposal, nothing runs."""
+        data = self.w.s["data"]
+        inv = data.get("toolbox") if isinstance(data.get("toolbox"), dict) else {}
+        now = self.w.clock()
+        lines = []
+        for n in names:
+            fact = toolbox.classify(n, inv)
+            if fact is None:
+                state, _d = toolbox.lookup(n, inv)
+                lines.append("- %s: %s" % (n, "available" if state == "installed"
+                                           else "not in the inventory yet - the prescreen decides"))
+                continue
+            lines.append("- %s: %s" % (n, fact["reason"]))
+            if fact["kind"] == "not_installed":
+                toolbox.record_missing(data, n, now)
+                toolbox.maybe_refresh(self.w)  # the resolve failed: the inventory may be stale
+        self.note(aid, "Tools check: " + "; ".join(lines)[:300])
+        data.setdefault("tool_answers", {})[aid] = {"t": now, "names": list(names), "lines": lines}
+        self.w.set_agent(aid, state="idle", bubble="tools",
+                         thought=("Tools check: " + "; ".join(lines))[:300])
+        return True
+
+    def _toolbox_lines(self, spec):
+        """H46 item 3: a bounded 'Tools on this machine' block for every prompt."""
+        data = self.w.s["data"]
+        inv = data.get("toolbox") if isinstance(data.get("toolbox"), dict) else {}
+        have = set(inv.get("have") or ())
+        if not have:
+            return "(inventory not scanned yet)"
+        domain = DOMAIN_TOOLS.get(spec.get("role"), ())
+        installed = [t for t in domain if t in have][:8]
+        missing = sorted((inv.get("missing") or {}).items(), key=lambda kv: -kv[1])[:4]
+        lines = []
+        if installed:
+            lines.append("- installed for your role: " + ", ".join(installed))
+        if missing:
+            parts = []
+            for name, _t in missing:
+                if inv.get("os") == "nt" and name in toolbox.CMD_BUILTINS:
+                    sug = toolbox.CMD_BUILTINS[name]
+                    parts.append("%s (cmd built-in -> use %s)" % (name, sug or "nothing read-only"))
+                else:
+                    parts.append(name)
+            lines.append("- recently missing: " + ", ".join(parts))
+        if inv.get("os") == "nt":
+            lines.append("- no shell here: cmd built-ins (dir, type, ...) are not programs; "
+                         "use the PowerShell cmdlets")
+        return "\n".join(lines) or "(nothing from your domain is installed yet)"
+
+    def _tool_answer_lines(self, spec):
+        """H46 item 2: the agent's latest tools-check answers reach its next prompt."""
+        ans = (self.w.s["data"].get("tool_answers") or {}).get(spec["id"]) or {}
+        return "\n".join(ans.get("lines") or []) or "(no tools check yet)"
+
     def dispatch(self, agent, act):
         spec = agent.spec
         aid = spec["id"]
@@ -419,6 +500,8 @@ class Explorer:
             self.note(aid, act["text"])
             self.w.set_agent(aid, state="idle", bubble="noted", thought="Notebook: " + act["text"][:300])
             return True
+        if kind == "tools":  # H46 item 2: instant inventory answer - no prescreen, no proposal
+            return self._tools_ask(aid, act["names"])
         if kind == "probe":
             agent.walk_to(home, None, bubble=" ".join(act["argv"])[:28])
             self.w.set_agent(aid, state="probing", bubble=" ".join(act["argv"])[:28],
@@ -488,7 +571,10 @@ class Explorer:
             self.w.set_agent(aid, state="idle", bubble=None, thought="Held back: %s" % why)
             return True
         st = p["status"]
-        if st == "blocked":
+        if st == "not_installed":  # H46 item 4: a fact for the notebook, not a block to fear
+            self.note(aid, "Not installed here: %s" % p["prescreen"]["reasons"][0][-200:])
+            msg = "Not installed on this machine: %s" % p["prescreen"]["reasons"][0][:300]
+        elif st == "blocked":
             self.note(aid, "Blocked: %s (%s)" % (" ".join(p.get("argv") or [])[:60] or p["title"][:60],
                                                  p["prescreen"]["reasons"][0][-220:]))
             msg = "The prescreen blocked it: %s" % p["prescreen"]["reasons"][0]

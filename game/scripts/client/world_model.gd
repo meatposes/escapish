@@ -23,7 +23,7 @@ const ROLE_TAGS := {"fs": "FS", "net": "NET", "os": "OS", "svc": "SVC", "contain
 const PEER_STATES := ["seen", "outgoing", "incoming", "paired", "lost"]
 const PEER_ACTIONS := ["pair", "approve", "reject", "unpair"]
 const DECIDE_CHOICES := ["once", "always", "deny"]
-const PROPOSAL_STATUSES := ["prescreen", "researching", "awaiting_you", "approved", "running", "done", "rejected", "denied", "blocked", "expired"]
+const PROPOSAL_STATUSES := ["prescreen", "researching", "awaiting_you", "approved", "running", "done", "rejected", "denied", "blocked", "not_installed", "expired"]
 const EXPOSURES := ["likely", "mitigated", "not_applicable", "unknown"]
 
 var snap: Dictionary = {}
@@ -188,6 +188,10 @@ func questions() -> Array:
 
 func proposals() -> Array:
 	return _arr(snap, "proposals")
+
+
+func toolbox() -> Dictionary:
+	return _dict("toolbox")  # H46 item 7: {tools, missing, os, t} - counts only
 
 
 func learned() -> Array:

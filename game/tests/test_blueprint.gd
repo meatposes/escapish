@@ -5,7 +5,7 @@ extends SceneTree
 
 var failures := 0
 var sections := 0
-const SECTIONS := 42
+const SECTIONS := 43
 
 
 func _initialize() -> void:
@@ -52,9 +52,65 @@ func _initialize() -> void:
 	_test_h43_card_content()
 	_test_h43_map_hit()
 	_test_h45_badges()
+	_test_h46_toolbox()
 	_check("all %d test sections ran to completion (no script errors)" % SECTIONS, sections == SECTIONS)
 	print("test_blueprint: %d failure(s)" % failures)
 	quit(1 if failures > 0 else 0)
+
+
+func _test_h46_toolbox() -> void:
+	# H46 item 7: a missing tool is a fact, not a block - the card says so
+	# plainly, in the real snapshot shape (proposals.py public(): status +
+	# prescreen dict carrying not_installed; the client sees only that).
+	var cmdlet := "'dir' is a cmd.exe built-in, not a program - the game never runs a shell; use Get-ChildItem"
+	var nt := {
+		"id": "prop-0001", "by": "agent-01", "kind": "probe", "title": "list the corner",
+		"argv": ["dir"], "purpose": "why", "test": null, "cve": null, "chest": null,
+		"status": "not_installed",
+		"prescreen": {"ok": false, "tier": null, "reasons": [cmdlet], "argv": null,
+			"lifted": [], "not_installed": true},
+		"referee": null, "decision": null, "result": null,
+		"outcome": cmdlet, "created": 1.0, "updated": 1.0,
+	}
+	_check("h46: not_installed fact rides the prescreen dict", ProposalCard.not_installed(nt))
+	var t3 := {"status": "awaiting_you",
+		"prescreen": {"ok": true, "tier": "T3", "reasons": ["x"],
+			"lifted": ["binary 'ping' not found in /usr/bin"]}}
+	_check("h46: a normal T3 card is not a missing-tool fact", not ProposalCard.not_installed(t3))
+	_check("h46: status alone is enough", ProposalCard.not_installed({"status": "not_installed"}))
+	# the card body really renders the fact and drops the old red lift lines
+	# (no add_child: in the -s SceneTree harness _ready never fires on its own)
+	var card := ProposalCard.new()
+	card._ready()
+	card.show_proposal(nt, false)
+	var body := ""
+	for o in card._ops(420.0):
+		body += str(o)
+	card.free()
+	_check("h46: card says NOT INSTALLED ON THIS MACHINE with the cmdlet suggestion",
+		body.find("NOT INSTALLED ON THIS MACHINE") >= 0 and body.find("Get-ChildItem") >= 0)
+	_check("h46: card never says 'Would have been blocked' for a missing tool",
+		body.find("Would have been blocked") < 0)
+	# snapshot counts reach the drawer header
+	var wm := WorldModel.new()
+	wm.snap = {"toolbox": {"tools": 123, "missing": 2, "os": "nt", "t": 5.0},
+		"hosts": [], "districts": [], "agents": [], "proposals": [], "questions": []}
+	_check("h46: world model exposes the toolbox counts", int((wm.toolbox() as Dictionary).get("tools", 0)) == 123)
+	var wm2 := WorldModel.new()
+	wm2.snap = {}
+	_check("h46: a snapshot without toolbox counts is empty, never a crash", (wm2.toolbox() as Dictionary).is_empty())
+	var dr := AgentDrawer.new()
+	dr._ready()
+	dr.show_agent({"id": "agent-01", "persona": "witch", "name": "Test Witch", "role": "net",
+		"state": "idle", "thought": "looking", "mapping": 0.5, "district": "net:edge",
+		"notebook": [{"t": 1.0, "text": "not installed here: dir"}]})
+	dr.tools_known = 7
+	_check("h46: drawer carries the knows-N-tools count and still lays out",
+		dr.tools_known == 7 and dr.wanted_height(420.0) > 0.0)
+	dr.free()
+	_check("h46: not_installed is a known proposal status", WorldModel.PROPOSAL_STATUSES.has("not_installed"))
+	_check("h46: rail colours the new status", Rail.STATUS_COLORS.has("not_installed"))
+	sections += 1
 
 
 func _test_h45_badges() -> void:

@@ -193,6 +193,7 @@ func _on_world(m: WorldModel, events: Array) -> void:
 		card.refresh(m.chests.get(str(card.chest.get("id", "")), card.chest))
 		card.locked = admin_locked() and client.admin_token == ""
 	if drawer.visible:
+		drawer.tools_known = int((m.toolbox() as Dictionary).get("tools", 0))  # H46 item 7
 		drawer.refresh(m.agents.get(str(drawer.agent.get("id", "")), drawer.agent))
 	if not _away_shown and not m.away().is_empty():
 		_away_shown = true

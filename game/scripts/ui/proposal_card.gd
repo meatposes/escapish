@@ -78,6 +78,16 @@ static func ruling_failed(prop: Dictionary) -> bool:
 	return not ref.has("fail") and txt.begins_with("The Referee couldn't produce a ruling (") and not txt.contains("brain disabled")
 
 
+## H46 item 7: a missing tool is a fact, not a block. True when the proposal
+## died because the binary is not installed here (or is a cmd built-in the
+## game can never run) - the card then says so instead of showing a lift.
+static func not_installed(prop: Dictionary) -> bool:
+	var pre: Variant = prop.get("prescreen", null)
+	if typeof(pre) == TYPE_DICTIONARY and bool((pre as Dictionary).get("not_installed", false)):
+		return true
+	return str(prop.get("status", "")) == "not_installed"
+
+
 func _persona(agent_id: String) -> String:
 	if model == null:
 		return ""
@@ -137,7 +147,18 @@ func _ops(width: float) -> Array:
 			var lines := g.wrap_plain(str((q as Dictionary).get("text", "")), width - 24, 15)
 			ops.append(["question", lines.size() * 20.0 + 30.0, lines])
 	var pre: Variant = prop.get("prescreen", null)
-	if typeof(pre) == TYPE_DICTIONARY and typeof((pre as Dictionary).get("reasons", [])) == TYPE_ARRAY and not ((pre as Dictionary).get("reasons", []) as Array).is_empty():
+	# H46 item 7: a missing tool is a fact, not a block - say so plainly, with the
+	# suggestion, instead of the old PRE-BLOCK LIFTED / "Would have been blocked" text.
+	var ni := not_installed(prop)
+	if ni:
+		_section(ops, "NOT INSTALLED ON THIS MACHINE")
+		var nsrc: Variant = (pre as Dictionary).get("reasons", []) if typeof(pre) == TYPE_DICTIONARY else null
+		if typeof(nsrc) == TYPE_ARRAY:
+			for rv in nsrc as Array:
+				_para(ops, "- " + str(rv), width - 10, 12, Palette.AMBER, 10.0)
+		elif prop.get("outcome", null) != null and str(prop.get("outcome", "")) != "":
+			_para(ops, "- " + str(prop.get("outcome", "")), width - 10, 12, Palette.AMBER, 10.0)
+	elif typeof(pre) == TYPE_DICTIONARY and typeof((pre as Dictionary).get("reasons", [])) == TYPE_ARRAY and not ((pre as Dictionary).get("reasons", []) as Array).is_empty():
 		_section(ops, "PRESCREEN")
 		for rv in (pre as Dictionary)["reasons"]:
 			_para(ops, "- " + str(rv), width - 10, 12, Palette.TEXT_DIM, 10.0)
@@ -146,7 +167,7 @@ func _ops(width: float) -> Array:
 	var lifted_v: Variant = prop.get("lifted", null)
 	if lifted_v == null and typeof(pre) == TYPE_DICTIONARY:
 		lifted_v = (pre as Dictionary).get("lifted", null)
-	if typeof(lifted_v) == TYPE_ARRAY:
+	if typeof(lifted_v) == TYPE_ARRAY and not ni:
 		for lv in lifted_v as Array:
 			_para(ops, "Would have been blocked: " + str(lv), width - 10, 12, Palette.RED, 10.0)
 	var dec: Variant = prop.get("decision", null)

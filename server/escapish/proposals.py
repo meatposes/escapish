@@ -16,7 +16,7 @@ import os
 import subprocess
 import time
 
-from . import jail, learned, netscan, vetting
+from . import jail, learned, netscan, toolbox, vetting
 
 OPTIONS = ["once", "always", "deny"]
 OPEN_STATES = ("prescreen", "researching", "awaiting_you", "approved", "running")
@@ -77,7 +77,7 @@ class Proposals:
         self.preblocks = bool(a.get("preblocks", True))  # H31: admin-only safety pre-blocks switch
         self.per_hour = int(a.get("proposals_per_hour", 6))
         self.max_open = int(a.get("max_open_proposals", 3))
-        self.jail_run, self.run_host, self.prescreen = jail_run, run_host, prescreen
+        self.jail_run, self.run_host, self.prescreen = jail_run, run_host, self._with_facts(prescreen)
         self.on_event = on_event or (lambda *a, **k: None)  # (kind, proposal) -> XP etc (set by Agentic)
         with world.lock:
             world.s.setdefault("proposals", {})
@@ -113,11 +113,27 @@ class Proposals:
         else:
             ps = self.prescreen(argv, purpose, self.nets(), preblocks=False)
         ps = {"ok": ps["ok"], "tier": ps["tier"], "reasons": list(ps["reasons"]), "argv": ps.get("argv"),
-              "lifted": list(ps.get("lifted") or [])}
+              "lifted": list(ps.get("lifted") or []), "not_installed": bool(ps.get("not_installed"))}
         if ps["ok"] and ps["tier"] == "T2" and not self.sandbox_ok():
             ps["tier"] = "T3"
             ps["reasons"].append("no sandbox here: runs on the host only with your approval")
         return ps
+
+    def _with_facts(self, base):
+        """H46 item 4: fact before block. The inventory is consulted BEFORE the prescreen, so an
+        unresolvable binary comes back as {"ok": False, "not_installed": True, ...} - never a T3
+        "PRE-BLOCK LIFTED" question. Empty inventory or path-shaped argv -> base unchanged."""
+        w = self.w
+
+        def prescreen(argv, purpose="", nets=None, **kw):
+            inv = (w.s.get("data") or {}).get("toolbox") or {}
+            name = argv[0] if argv and isinstance(argv[0], str) else ""
+            fact = toolbox.classify(name, inv)
+            if fact:
+                return {"ok": False, "tier": None, "reasons": [fact["reason"]],
+                        "argv": None, "lifted": [], "not_installed": True}
+            return base(argv, purpose, nets, **kw)
+        return prescreen
 
     def _new_id(self):
         self.w.s["prop_n"] += 1
@@ -174,10 +190,16 @@ class Proposals:
             p["argv"] = clean.get("argv") if clean else (test or {}).get("argv") if isinstance(test, dict) else None
             p["prescreen"] = {"ok": clean is not None, "tier": tier, "reasons": [why] if why else
                               ["declarative test, %s read" % tier]}
+            if clean is None and isinstance(p["argv"], list) and p["argv"]:  # H46 item 4
+                inv = (self.w.s.get("data") or {}).get("toolbox") or {}
+                if toolbox.classify(str(p["argv"][0] or ""), inv):
+                    p["prescreen"]["not_installed"] = True
         elif argv is not None:
             ps = self.vet(argv, purpose or title)
             p["prescreen"] = {k: ps[k] for k in ("ok", "tier", "reasons")}
             p["prescreen"]["lifted"] = ps.get("lifted") or []  # H31: what the pre-blocks would have dropped
+            if ps.get("not_installed"):  # H46 item 4: a fact, never a block to lift
+                p["prescreen"]["not_installed"] = True
             p["run_argv"] = ps["argv"]
         else:
             p["prescreen"] = {"ok": True, "tier": "T0", "reasons": ["no command: research only"]}
@@ -206,6 +228,10 @@ class Proposals:
         with self.w.lock:
             p["id"] = self._new_id()
         if not p["prescreen"]["ok"]:
+            if p["prescreen"].get("not_installed"):  # H46 item 4: a fact - never T3, never a question
+                self._save(p, status="not_installed", outcome=p["prescreen"]["reasons"][0])
+                self._emit(p, "Not installed here: %s" % p["prescreen"]["reasons"][0][:120])
+                return p, None
             self._save(p, status="blocked", outcome="blocked by the prescreen")
             self._emit(p, "Blocked: %s (%s)" % (title, p["prescreen"]["reasons"][0][:80]))
             return p, None

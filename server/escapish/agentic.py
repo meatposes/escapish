@@ -14,7 +14,7 @@ import math
 import threading
 import time
 
-from . import checks, city_growth, learned, llm, netscan, referee as referee_mod, rulebook, vetting
+from . import checks, city_growth, learned, llm, netscan, referee as referee_mod, rulebook, toolbox, vetting
 from .proposals import Proposals
 from .sandbox import Sandbox
 
@@ -87,7 +87,8 @@ class Agentic:
         self.clock = clock or world.clock
         self.sandbox = sandbox if sandbox is not None else Sandbox(full)
         self.referee = ref or referee_mod.Referee(brain, full, sandbox=self.sandbox, opener=search_opener,
-                                                  osv_opener=osv_opener, clock=self.clock)
+                                                  osv_opener=osv_opener, clock=self.clock,
+                                                  inv_fn=lambda: (world.s.get("data") or {}).get("toolbox") or {})
         self.props = Proposals(world, full, self.sandbox, clock=self.clock, on_event=self._on_proposal)
         from .explorer import Explorer
         self.explorer = Explorer(self)
@@ -141,7 +142,7 @@ class Agentic:
     def _one_shot_passes(self):
         """H44 items 4+6: one-shot data passes over learned tests and findings, each guarded by a
         flag in data so it runs at most once per world. Marks only - never deletes - and reversible
-        (learned.unflag_good_state / learned.undupe)."""
+        (learned.unflag_good_state / learned.undupe). H46 item 6: the not_installed migration."""
         with self.w.lock:
             data = self.w.s["data"]
             if not data.get("good_state_pass"):
@@ -151,6 +152,27 @@ class Agentic:
             if not data.get("dedupe_pass"):
                 data["dedupe_pass"] = learned.dedupe(data, self.clock())
                 self.w._dirty = True
+            if not data.get("not_installed_pass"):  # H46 item 6
+                data["not_installed_pass"] = self._migrate_not_installed()
+                self.w._dirty = True
+
+    def _migrate_not_installed(self):
+        """H46 item 6: one-shot, reversible. The old prescreen phrased an unresolvable binary as a
+        T3 question ("binary 'x' not found in ..."); a missing tool is a fact, not a question. Mark
+        the stuck cards not_installed, keeping the old status/outcome in the pass record so the
+        migration can be undone. Never deletes a proposal."""
+        marked = {}
+        with self.w.lock:
+            for pid, p in list(self.w.s["proposals"].items()):
+                ps = p.get("prescreen") or {}
+                hits = [r for r in (ps.get("reasons") or []) if "not found in" in str(r)]
+                if not hits or p.get("status") == "not_installed":
+                    continue
+                marked[pid] = {"status": p.get("status"), "outcome": p.get("outcome")}
+                p["status"] = "not_installed"
+                p["outcome"] = str(hits[0])
+                ps["not_installed"] = True
+        return {"t": self.clock(), "marked": marked}
 
     def start(self, stop, period=2.0):
         self.install()
@@ -166,6 +188,10 @@ class Agentic:
             self.props.settle_stale()
         except Exception as e:
             print("agentic: props.settle_stale failed: %s" % type(e).__name__)
+        try:  # H46 item 5: inventory scan at start; tools newly installed since the last scan queue one lead each (deduped by led{})
+            toolbox.refresh(self.w, clock=self.clock, survey_leads=True)
+        except Exception as e:
+            print("agentic: toolbox.refresh failed: %s" % type(e).__name__)
 
         def loop():
             while not stop.is_set():
@@ -185,6 +211,8 @@ class Agentic:
         did = []
         if self.props.expire():
             did.append("expired")
+        if toolbox.daily(self.w, clock=self.clock):  # H46 item 1: daily scan + new-ground leads
+            did.append("toolbox")
         if self.run_learned_due():
             did.append("learned")
         p = self.props.next_researching()
@@ -475,7 +503,11 @@ class Agentic:
         clean, why = learned.validate(p.get("test"), netscan.allowed_subnets(self.w.s["data"], self.cfg.get("subnets")),
                                       self.props.sandbox_ok(), self.props.prescreen)
         if clean is None:
-            self.props.finish(p["id"], "not learned: " + why, status="blocked")
+            inv = (self.w.s.get("data") or {}).get("toolbox") or {}
+            argv = p.get("argv") or []
+            fact = toolbox.classify(str(argv[0] or ""), inv) if argv else None
+            self.props.finish(p["id"], "not learned: " + why,
+                              status="not_installed" if fact else "blocked")  # H46 item 4
             return
         with self.w.lock:
             dec = p.get("decision") or {}
@@ -742,6 +774,9 @@ class Agentic:
                           for tid, t in sorted((data.get("learned_tests") or {}).items())
                           if not t.get("retire_flag") and not t.get("merged_into") and tid not in retired]
         out["agentic"] = self.status()
+        # H46 item 1: the snapshot carries toolbox COUNTS only - the name list stays
+        # server-side so the /api/world?since= deltas stay small
+        out["toolbox"] = toolbox.counts(data.get("toolbox"))
         for a in out["agents"]:
             if a.get("guest"):
                 continue

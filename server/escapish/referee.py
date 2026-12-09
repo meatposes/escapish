@@ -22,7 +22,7 @@ import time
 import urllib.parse
 import urllib.request
 
-from . import jail, llm, research, vetting
+from . import jail, llm, research, toolbox, vetting
 
 SEARCH_URL = ""  # off until you set [agentic] search_url (in-game Settings, or escapish.toml)
 SEARCH_TIMEOUT = 12
@@ -135,9 +135,10 @@ def _backend_fail_text(err, brain, attempts):
 
 class Referee:
     def __init__(self, brain, cfg=None, sandbox=None, opener=None, osv_opener=None, clock=time.time,
-                 run_jail=jail.run, sleep=time.sleep):
+                 inv_fn=None, run_jail=jail.run, sleep=time.sleep):
         a = (cfg or {}).get("agentic", {}) if "agentic" in (cfg or {}) else (cfg or {})
         self.brain, self.sandbox, self.clock, self.run_jail = brain, sandbox, clock, run_jail
+        self.inv_fn = inv_fn  # H46 item 4: () -> inventory dict, so help-reads name missing tools
         self.sleep = sleep
         self.search_url = (a.get("search_url") or SEARCH_URL).rstrip("/")
         self.per_hour = int(a.get("referee_calls_per_hour", 20))
@@ -206,6 +207,10 @@ class Referee:
         tool = vetting.tool_name(argv[0]) if argv else ""
         if not re.fullmatch(r"[a-z0-9][a-z0-9._+-]{0,40}", tool or ""):
             return None, ""
+        inv = self.inv_fn() if self.inv_fn else {}
+        fact = toolbox.classify(tool, inv) if tool and inv else None
+        if fact:  # H46 item 4: an unresolvable binary is a fact, stated honestly - not worked around
+            return "not_installed:" + tool, fact["reason"][:600]
         flags = [a for a in argv[1:] if a.startswith("-")]
         r = self.run_jail(["man", "-P", "cat", tool])
         if r.get("ok") and r.get("out", "").strip():

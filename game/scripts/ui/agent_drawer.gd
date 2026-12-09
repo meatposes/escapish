@@ -4,6 +4,7 @@ extends BlueprintOverlay
 ## bottom-left of the map; this Control is sized to the drawer itself.
 
 var agent: Dictionary = {}
+var tools_known := 0  # H46 item 7: snapshot toolbox count - "knows N tools" in the header
 var _open_t := 0.0
 var _plate: Control = null
 var _portrait := Rect2()
@@ -108,6 +109,8 @@ func _draw() -> void:
 	var meta := "MAPPING %d%%" % int(round(float(agent.get("mapping", 0.0)) * 100.0))
 	if dist.find(":") >= 0:
 		meta += "   ZONE: " + dist.get_slice(":", 1).to_upper()
+	if tools_known > 0:  # H46 item 7: the crew knows what is installed
+		meta += "   KNOWS %d TOOLS" % tools_known
 	g.text(Vector2(x, y), Rail._fit_static(g, meta, rx - x, 12), 12, Palette.TEXT_DIM)
 	x = r.position.x + 22
 	var body_y0 := maxf(y, pbox.end.y) + 8
