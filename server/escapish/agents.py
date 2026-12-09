@@ -11,7 +11,7 @@ import threading
 import time
 import urllib.error
 
-from . import addrs, jail, layout, netscan, recipes, research, rulebook, tlsprobe
+from . import addrs, exploitfeed, jail, layout, netscan, recipes, research, rulebook, tlsprobe
 
 def _user():
     import getpass
@@ -263,6 +263,13 @@ class Agent(threading.Thread):
         stale = now - rs.get("batched_at", 0) > self.cfg.get("research_every", 12 * 3600)
         if force or stale or rs.get("eco") != eco or rs.get("sources") != counts:
             return self._research_batch(data, with_eco, counts)
+        # H45 item 1: rank by real-world exploitation - one paced tick of the
+        # exploit feeds (CISA KEV + FIRST EPSS), cached daily in research state.
+        ex = rs.get("exploit") or {}
+        cves = sorted({c for ids in (rs.get("hits") or {}).values()
+                       for c in (exploitfeed.cve_of(i) for i in ids) if c})
+        if exploitfeed.due(ex, now, cves):
+            return self._research_exploit(rs, ex, cves)
         pending = [i for ids in rs.get("hits", {}).values() for i in ids if i not in rs.get("details", {})]
         if pending:
             return self._research_details(data, eco, rs, pending[:8])
@@ -333,6 +340,16 @@ class Agent(threading.Thread):
         rs = dict(rs, details=det)
         left = sum(1 for l in rs["hits"].values() for i in l if i not in det)
         self._set_research(rs, "Read %d advisories (%d left to triage)" % (len(ids), left))
+        return True
+
+    def _research_exploit(self, rs, ex, cves):
+        """H45 item 1: one paced tick of the exploit feeds (CISA KEV + FIRST
+        EPSS), cached daily. Offline = explicit status, old cache kept."""
+        self.walk_to("self:filesystem", "packages", bubble="checking exploit feeds")
+        self.w.set_agent(self.spec["id"], state="probing", bubble="reading exploit feeds",
+                         thought="Ranking advisories by real-world exploitation: CISA KEV + FIRST EPSS.")
+        ex2, say = exploitfeed.refresh(ex, cves, self.opener, self.w.clock())
+        self._set_research(dict(rs, exploit=ex2), say)
         return True
 
     def _repatch_vulns(self, data, upd):

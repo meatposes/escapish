@@ -307,6 +307,12 @@ def check_containers(d):
 def check_vulns(d):
     out = []
     quiet = []
+    vendor = []
+    # H45 item 1: exploit-signal cache (CISA KEV + FIRST EPSS), fetched and
+    # cached daily by the research agent in research state rs["exploit"].
+    # No cache = no badges; scores are never invented.
+    from . import exploitfeed
+    ex = (d.get("research") or {}).get("exploit") or {}
     # H23: packages graded remote/local-service by the threats recipe get their
     # own, sharper chests from check_threats - don't double-report them here.
     covered = {p for p, t in (d.get("threat") or {}).items() if t.get("grade") in ("remote", "local-service")}
@@ -318,19 +324,55 @@ def check_vulns(d):
             continue
         fixable = v.get("fixable", [])
         sev = v.get("severity") or ("medium" if fixable else "low")
-        if not fixable and sev == "low":
+        cves = [c for i in ids for c in (exploitfeed.cve_of(i),) if c]
+        rk = exploitfeed.rank(cves, ex)
+        patch_now = bool(fixable) and bool(rk["kev"] or rk["max"] >= exploitfeed.EPSS_HIGH)
+        exploited = not fixable and bool(rk["kev"])
+        if fixable and rk["kev"]:
+            sev = max(sev, "high", key=SEV_ORDER.index)
+        if fixable and rk["max"] >= 0.9:
+            sev = max(sev, "critical", key=SEV_ORDER.index)
+        if exploited:
+            sev = max(sev, "high", key=SEV_ORDER.index)
+        # H45 item 2: Ubuntu's own tracker says deferred/needs-triage/ignored and
+        # nothing is fixable -> one low "accepted by vendor" chest, not per-package
+        # noise. A KEV hit is never grouped away: exploited outranks vendor stance.
+        if not fixable and not rk["kev"] and v.get("detailed") and v.get("wontfix", 0) >= v["detailed"]:
+            vendor.append("%s (%d)" % (pkg, len(ids)))
+            continue
+        if not fixable and sev == "low" and not exploited:
             quiet.append("%s (%d)" % (pkg, len(ids)))
             continue
+        # H45 item 1: KEV hits and EPSS scores rank the id list for display.
+        order = sorted(ids, key=lambda i: (0 if exploitfeed.cve_of(i) in rk["kev"] else 1,
+                                           -rk["epss"].get(exploitfeed.cve_of(i), 0.0), i))
         title = ("%s: %d advisories, %d fixed by updating" % (pkg, len(ids), len(fixable)) if fixable
                  else "%s: %d advisories, no fix released yet" % (pkg, len(ids)))
-        out.append(F("vuln:" + pkg, sev, title, "self:fs:pkgs", ["packages", "research"],
-                     "%s %s\n%s" % (pkg, v.get("version", "?"), "  ".join(ids[:8]) + (" ..." if len(ids) > 8 else "")),
-                     "Published vulnerabilities affect the installed version of %s. %s" %
-                     (pkg, "An update with the fix is available." if fixable else
-                      "Your distribution hasn't shipped a fix yet - watch for one."),
-                     "`sudo apt update && sudo apt install --only-upgrade %s`" % pkg if fixable else
-                     "Nothing to install yet; this chest will update when a fix lands.",
-                     cve=(fixable or ids)[0]))
+        if exploited:
+            title = "%s: exploited in the wild, no fix released" % pkg
+        c = F("vuln:" + pkg, sev, title, "self:fs:pkgs", ["packages", "research"],
+              "%s %s\n%s" % (pkg, v.get("version", "?"), "  ".join(order[:8]) + (" ..." if len(order) > 8 else "")),
+              "Published vulnerabilities affect the installed version of %s. %s%s" %
+              (pkg, "An update with the fix is available." if fixable else
+               "Your distribution hasn't shipped a fix yet - watch for one.",
+               " Listed by CISA as exploited in the wild." if rk["kev"] else ""),
+              "`sudo apt update && sudo apt install --only-upgrade %s`" % pkg if fixable else
+              "Nothing to install yet; this chest will update when a fix lands.",
+              cve=(fixable or ids)[0])
+        c["kev"], c["epss"], c["patch_now"] = rk["kev"][:3], rk["max"], patch_now
+        out.append(c)
+    # H45 item 1: Patch-now chests first, then KEV hits, then EPSS score;
+    # without a cache every key ties and the pkg order is kept (stable sort).
+    out.sort(key=lambda c: (-int(bool(c.get("patch_now"))), -int(bool(c.get("kev"))),
+                            -float(c.get("epss") or 0.0)))
+    if vendor:
+        out.append(F("vuln-vendor", "low", "%d packages: advisories the vendor accepted, no fix planned" % len(vendor),
+                     "self:fs:pkgs", ["packages", "research"],
+                     ", ".join(vendor[:20]) + (" ..." if len(vendor) > 20 else ""),
+                     "The distro tracker marks these deferred / needs-triage / ignored and no fix exists for "
+                     "the installed version, so there is nothing to install. Grouped here so vendor-accepted "
+                     "kernel-CVE noise does not bury real findings.",
+                     "No action; revisit if a fix ships or CISA lists one as exploited in the wild."))
     if quiet:
         out.append(F("vuln-quiet", "info", "%d packages carry low-priority advisories with no fix yet" % len(quiet),
                      "self:fs:pkgs", ["packages", "research"], ", ".join(quiet[:20]) + (" ..." if len(quiet) > 20 else ""),
@@ -780,6 +822,15 @@ def check_container_eol(d):
                      "No org.opencontainers.image.base.name label and no distro image name - the base is "
                      "counted, but not flagged: unknown is not end-of-life.",
                      "Ask the image builders to label their base (org.opencontainers.image.base.name)."))
+    # H45 item 3: base OS is known but OSV cannot map it -> inventoried, never queried.
+    no_eco = [(r, i) for r, i in sorted(imgs.items()) if i.get("base") and i.get("eco_missing")]
+    if no_eco:
+        out.append(F("ct:eol:nosv", "info", "%d container images have a base OS that OSV cannot map" % len(no_eco),
+                     "ct", ["docker_images", "docker_image_inspect"],
+                     "; ".join("%s: %s" % (r, i.get("eco_missing")) for r, i in no_eco[:3]),
+                     "These images are counted, but their packages are never queried: OSV has no ecosystem "
+                     "for the base OS, so an empty CVE list here means 'not looked up', not 'clean'.",
+                     "Rebuild on a Debian/Alpine/Ubuntu base, or track the base vendor's own advisories."))
     return out
 
 

@@ -10,7 +10,7 @@ Every branch is named after a character who could join the crew in a later relea
 |---|---|
 | Docs tone: say what it does, skip the reassurance; AI and SearXNG are requirements | `sass-squatch` |
 | Automatic releases (Windows zip + Linux build on every merge) | `tag-toad` |
-| CVE triage (KEV, EPSS, distro status) | `zigbee-zombee` |
+| CVE triage (KEV, EPSS, distro status, npm/Go/Cargo) | `zigbee-zombee` |
 
 - Don't reuse a name from the current crew: Noodle, CVE Gremlin, Daemon Familiar, Env Var Hoarder, Cron Cuckoo, TLS Tortoise, Patch Owl, Log Moth, Ref Hound, Zombie Process.
 - Don't reuse a branch name that already exists. Add yours to the table above in the same pull request.

@@ -296,6 +296,16 @@ static func xp_progress(xp: float) -> float:
 	return clampf((xp - lo) / (hi - lo), 0.0, 1.0)
 
 
+## H45 item 6: the patch-now group - fixable + (KEV or high EPSS). The server
+## marks patch_now on vuln chests (checks.py) and sorts the group first.
+static func patch_now_group(chests: Array) -> Array:
+	var out: Array = []
+	for cv in chests:
+		if typeof(cv) == TYPE_DICTIONARY and bool((cv as Dictionary).get("patch_now", false)):
+			out.append(cv)
+	return out
+
+
 ## Chests for the rail: "mine" | "allies" | "all", sorted as chests_sorted().
 func chests_filtered(which: String) -> Array:
 	var out: Array = []

@@ -14,6 +14,7 @@ import urllib.request
 OSV = "https://api.osv.dev/v1"
 TIMEOUT = 15
 PRIORITY = ["negligible", "low", "medium", "high", "critical"]
+WONTFIX = ("deferred", "needs-triage", "ignored")  # H45 item 2: Ubuntu tracker stance words
 FIRST = ["linux", "openssl", "openssh", "sudo", "glibc", "systemd", "curl", "docker.io", "containerd", "runc",
          "bash", "polkit", "util-linux", "openjdk", "python3", "nodejs", "git", "vim", "expat", "zlib", "xz-utils"]
 
@@ -100,6 +101,16 @@ def sources(data):
         osd = data.get("os") or {}
         eco = "Snap:%s" % osd["version_id"] if osd.get("id") == "ubuntu" and osd.get("version_id") else ""
         out.append(("snap", eco, dict(snap)))
+    # H45 item 4: ecosystems dpkg/pip/snap cannot see.
+    npm = data.get("npm") or {}
+    if npm:
+        out.append(("npm", "npm", dict(npm)))
+    cargo = data.get("cargo") or {}
+    if cargo:
+        out.append(("cargo", "crates.io", dict(cargo)))
+    go = data.get("go") or {}
+    if go:
+        out.append(("go", "Go", dict(go)))
     groups = {}
     for ref, info in (data.get("container_images") or {}).items():
         eco = info.get("eco") or ""
@@ -133,22 +144,53 @@ def order_packages(pkgs):
     return first + sorted(p for p in pkgs if p not in FIRST)
 
 
-def query_batch(eco, pkgs, names, opener=default_opener):
-    """-> {pkg: [vuln ids]} for the given package names (<=1000)."""
+MAX_PAGES = 10  # H45 item 2: /v1/query paging cap per package
+
+
+def query_batch(eco, pkgs, names, opener=default_opener, capped=None):
+    """-> {pkg: [vuln ids]} for the given package names.
+
+    H45 item 2: OSV caps one query at 1000 ids. A result carrying
+    next_page_token is continued through /v1/query + page_token until the token
+    is empty or MAX_PAGES is reached; names still truncated land in `capped`
+    (when given). Ids are de-duplicated, order preserved - the list is the
+    true count, not a cap.
+    """
+    out = {}
     qs = [{"package": {"name": n, "ecosystem": eco}, "version": pkgs[n]} for n in names]
     res = _post("/querybatch", {"queries": qs}, opener).get("results", [])
-    out = {}
     for n, r in zip(names, res):
-        ids = [v["id"] for v in (r or {}).get("vulns", []) or []]
-        if ids:
-            out[n] = ids
+        r = r or {}
+        ids = [v["id"] for v in r.get("vulns", []) or [] if v.get("id")]
+        token = r.get("next_page_token") or ""
+        pages = 0
+        while token and pages < MAX_PAGES:
+            q = {"package": {"name": n, "ecosystem": eco}, "version": pkgs[n], "page_token": token}
+            r2 = _post("/query", q, opener) or {}
+            ids += [v["id"] for v in r2.get("vulns", []) or [] if v.get("id")]
+            token = r2.get("next_page_token") or ""
+            pages += 1
+        if token and capped is not None:
+            capped.append(n)
+        seen, uniq = set(), []
+        for i in ids:
+            if i not in seen:
+                seen.add(i)
+                uniq.append(i)
+        if uniq:
+            out[n] = uniq
     return out
 
 
 def summarize(vuln, eco, pkg):
-    """One OSV vuln record -> {"fixable": bool, "priority": str, "cve": str}."""
+    """One OSV vuln record -> {"fixable": bool, "priority": str, "cve": str, "status": str}.
+
+    status is "wontfix" when Ubuntu/Debian's own severity line says the vendor
+    will not fix it (deferred / needs-triage / ignored); otherwise "".
+    """
     fixable = False
     prio = ""
+    status = ""
     for a in vuln.get("affected", []) or []:
         p = a.get("package", {}) or {}
         if p.get("ecosystem", "") != eco or p.get("name") != pkg:
@@ -157,11 +199,15 @@ def summarize(vuln, eco, pkg):
             if any("fixed" in e for e in r.get("events", []) or []):
                 fixable = True
     for s in vuln.get("severity", []) or []:
-        if s.get("type") in ("Ubuntu", "Debian") and str(s.get("score", "")).lower() in PRIORITY:
-            prio = str(s["score"]).lower()
+        if s.get("type") in ("Ubuntu", "Debian"):
+            sc = str(s.get("score", "")).lower()
+            if sc in WONTFIX:
+                status = "wontfix"
+            elif sc in PRIORITY:
+                prio = sc
     cve = next((x for x in [vuln.get("id", "")] + (vuln.get("upstream") or []) + (vuln.get("aliases") or [])
                 if x.startswith("CVE-")), vuln.get("id", ""))
-    return {"fixable": fixable, "priority": prio, "cve": cve}
+    return {"fixable": fixable, "priority": prio, "cve": cve, "status": status}
 
 
 def fold(pkg, version, ids, details):
@@ -176,7 +222,8 @@ def fold(pkg, version, ids, details):
     else:     # nothing to install yet: worth knowing, not worth alarm
         sev = "medium" if top in ("high", "critical") else "low"
     return {"version": version, "ids": [details[i]["cve"] if i in details else i for i in ids],
-            "fixable": fix, "severity": sev, "detailed": sum(1 for i in ids if i in details)}
+            "fixable": fix, "severity": sev, "detailed": sum(1 for i in ids if i in details),
+            "wontfix": sum(1 for i in ids if i in details and details[i].get("status") == "wontfix")}
 
 
 # H43 item 5: neighbour banners -> CVE candidates on data["addresses"][ip]["cve"].

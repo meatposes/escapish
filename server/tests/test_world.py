@@ -348,7 +348,7 @@ class ResearchTests(unittest.TestCase):
                "affected": [{"package": {"ecosystem": "Ubuntu:26.04:LTS", "name": "openssl"},
                              "ranges": [{"events": [{"introduced": "0"}, {"fixed": "3.5.3-1ubuntu2"}]}]}]}
         self.assertEqual(research.summarize(rec, "Ubuntu:26.04:LTS", "openssl"),
-                         {"fixable": True, "priority": "high", "cve": "CVE-2025-1"})
+                         {"fixable": True, "priority": "high", "cve": "CVE-2025-1", "status": ""})
 
     def test_image_ecosystem(self):
         self.assertEqual(research.image_ecosystem("ubuntu", "22.04"), "Ubuntu:22.04:LTS")

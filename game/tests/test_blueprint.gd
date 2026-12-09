@@ -5,7 +5,7 @@ extends SceneTree
 
 var failures := 0
 var sections := 0
-const SECTIONS := 41
+const SECTIONS := 42
 
 
 func _initialize() -> void:
@@ -51,9 +51,33 @@ func _initialize() -> void:
 	_test_h43_addr_card()
 	_test_h43_card_content()
 	_test_h43_map_hit()
+	_test_h45_badges()
 	_check("all %d test sections ran to completion (no script errors)" % SECTIONS, sections == SECTIONS)
 	print("test_blueprint: %d failure(s)" % failures)
 	quit(1 if failures > 0 else 0)
+
+
+func _test_h45_badges() -> void:
+	# H45 item 6: KEV/EPSS badges + patch-now group + needs header, in the real
+	# snapshot shape the server sends (checks.py: kev = CVE id list, epss = 0..1,
+	# patch_now = bool; agentic.decorate: exposure.needs on unknown verdicts).
+	var c := {"id": "v1", "kev": ["CVE-2024-6387"], "epss": 0.87, "patch_now": true}
+	var b: Array = Rail.vuln_badges(c)
+	_check("badges: KEV + EPSS % + PATCH NOW from the snapshot shape",
+		b.size() == 3 and str(b[0]) == "KEV" and str(b[1]) == "EPSS 87.0%" and str(b[2]) == "PATCH NOW")
+	var c2 := {"id": "v2", "kev": [], "epss": 0.0, "patch_now": false}
+	_check("badges: a quiet chest draws no chips", (Rail.vuln_badges(c2) as Array).is_empty())
+	var c3 := {"id": "v3", "kev": ["CVE-1"], "epss": 0.0}
+	_check("badges: KEV without a score still badges", (Rail.vuln_badges(c3) as Array) == ["KEV"])
+	var group := WorldModel.patch_now_group([{"id": "a", "patch_now": true}, {"id": "b"},
+	                                         {"id": "c", "patch_now": true}])
+	_check("group: patch_now_group keeps only the marked chests", group.size() == 2)
+	var ed := {"exposure": "unknown", "needs": "a citable source (OSV or vendor advisory) for this CVE"}
+	_check("needs: unknown header names the missing evidence",
+		Palette.exposure_header(ed) == "CVE EXPOSURE: EXPOSURE UNKNOWN - NEEDS A CITABLE SOURCE (OSV OR VENDOR ADVISORY) FOR THIS CVE")
+	_check("needs: a known verdict is unchanged",
+		Palette.exposure_header({"exposure": "mitigated"}) == "CVE EXPOSURE: MITIGATED")
+	sections += 1
 
 
 func _check(label: String, cond: bool) -> void:
@@ -1893,34 +1917,34 @@ func _test_h43_addr_card() -> void:
 func _test_h43_card_content() -> void:
 	# H43 3c: the address card's context helpers - district lookup, buildings
 	# and chests on the district, related addresses - all pure dict work.
-	var hosts := {"h10-0-0-7": {"id": "h10-0-0-7", "addr": "10.44.0.7", "kind": "neighbor"},
+	var hosts := {"h10-44-0-7": {"id": "h10-44-0-7", "addr": "10.44.0.7", "kind": "neighbor"},
 			"self": {"id": "self", "addr": "10.44.0.1", "kind": "self"}}
 	var districts := {
-		"h10-0-0-7:neighbor": {"id": "h10-0-0-7:neighbor", "host": "h10-0-0-7", "kind": "neighbor"},
+		"h10-44-0-7:neighbor": {"id": "h10-44-0-7:neighbor", "host": "h10-44-0-7", "kind": "neighbor"},
 		"kernel:core": {"id": "kernel:core", "host": "self", "kind": "kernel"}}
 	var buildings := {
-		"h10-0-0-7:host": {"id": "h10-0-0-7:host", "_district": "h10-0-0-7:neighbor", "kind": "tower",
+		"h10-44-0-7:host": {"id": "h10-44-0-7:host", "_district": "h10-44-0-7:neighbor", "kind": "tower",
 			"label": "nas", "detail": {"addr": "10.44.0.7", "seen via": "sweep"}},
-		"h10-0-0-7:port:22": {"id": "h10-0-0-7:port:22", "_district": "h10-0-0-7:neighbor", "kind": "port",
+		"h10-44-0-7:port:22": {"id": "h10-44-0-7:port:22", "_district": "h10-44-0-7:neighbor", "kind": "port",
 			"label": "22", "detail": {"open": true}}}
-	var chests := {"c9": {"id": "c9", "district": "h10-0-0-7:neighbor", "title": "open ssh",
+	var chests := {"c9": {"id": "c9", "district": "h10-44-0-7:neighbor", "title": "open ssh",
 		"severity": "high", "status": "new"}}
-	_check("h43 3c: district for ip", WorldModel.addr_district(hosts, districts, "10.44.0.7") == "h10-0-0-7:neighbor")
+	_check("h43 3c: district for ip", WorldModel.addr_district(hosts, districts, "10.44.0.7") == "h10-44-0-7:neighbor")
 	_check("h43 3c: district unknown ip", WorldModel.addr_district(hosts, districts, "10.44.0.99") == "")
 	_check("h43 3c: district skips non-neighbour", WorldModel.addr_district(hosts, districts, "10.44.0.1") == "")
 	# the live snapshot sends hosts as a LIST (H43 tests only used a dict; the card came up empty in the browser)
 	var hlist: Array = []
 	for hk in (hosts as Dictionary):
 		hlist.append((hosts as Dictionary)[hk])
-	_check("hosts list: district for ip", WorldModel.addr_district(hlist, districts, "10.44.0.7") == "h10-0-0-7:neighbor")
-	_check("hosts list: district maps to ip", WorldModel.district_addr(districts, hlist, {}, "h10-0-0-7:neighbor") == "10.44.0.7")
+	_check("hosts list: district for ip", WorldModel.addr_district(hlist, districts, "10.44.0.7") == "h10-44-0-7:neighbor")
+	_check("hosts list: district maps to ip", WorldModel.district_addr(districts, hlist, {}, "h10-44-0-7:neighbor") == "10.44.0.7")
 	var hl := WorldModel.host_labels([{"id": "a", "addr": "10.44.0.5", "label": "Kestrel"}, {"id": "b", "addr": "10.44.0.6", "label": "10.44.0.6"}])
 	_check("host labels: name kept, bare ip dropped", hl.get("10.44.0.5", "") == "Kestrel" and not hl.has("10.44.0.6"))
-	var rows: Array = WorldModel.addr_buildings(buildings, "h10-0-0-7:neighbor")
+	var rows: Array = WorldModel.addr_buildings(buildings, "h10-44-0-7:neighbor")
 	_check("h43 3c: building rows sorted", rows.size() == 2 and str(rows[0]["kind"]) == "port" and str(rows[1]["kind"]) == "tower")
 	_check("h43 3c: building detail flattened", str(rows[1]["detail"]).contains("addr: 10.44.0.7"))
 	_check("h43 3c: buildings empty on unknown district", WorldModel.addr_buildings(buildings, "nope").is_empty())
-	var crows: Array = WorldModel.addr_chests(chests, "h10-0-0-7:neighbor")
+	var crows: Array = WorldModel.addr_chests(chests, "h10-44-0-7:neighbor")
 	_check("h43 3c: chest row fields", crows.size() == 1 and str(crows[0]["title"]) == "open ssh" \
 			and str(crows[0]["severity"]) == "high" and str(crows[0]["status"]) == "new" and str(crows[0]["id"]) == "c9")
 	_check("h43 3c: chests empty on unknown district", WorldModel.addr_chests(chests, "nope").is_empty())
@@ -1955,20 +1979,20 @@ func _test_h43_map_hit() -> void:
 	# detail.addr; a district resolves through its host record, tower as
 	# fallback. Own-city hits and junk resolve to "".
 	var districts := {
-		"h10-0-0-7:neighbor": {"id": "h10-0-0-7:neighbor", "host": "h10-0-0-7", "kind": "neighbor"},
+		"h10-44-0-7:neighbor": {"id": "h10-44-0-7:neighbor", "host": "h10-44-0-7", "kind": "neighbor"},
 		"kernel:core": {"id": "kernel:core", "host": "self", "kind": "kernel"}}
-	var hosts := {"h10-0-0-7": {"id": "h10-0-0-7", "addr": "10.44.0.7", "kind": "neighbor"},
+	var hosts := {"h10-44-0-7": {"id": "h10-44-0-7", "addr": "10.44.0.7", "kind": "neighbor"},
 			"self": {"id": "self", "addr": "", "kind": "self"}}
 	var buildings := {
-		"h10-0-0-7:host": {"id": "h10-0-0-7:host", "kind": "tower", "label": "nas",
+		"h10-44-0-7:host": {"id": "h10-44-0-7:host", "kind": "tower", "label": "nas",
 			"detail": {"addr": "10.44.0.7", "seen via": "sweep"}},
-		"h10-0-0-7:port:22": {"id": "h10-0-0-7:port:22", "kind": "port", "label": "ssh :22",
+		"h10-44-0-7:port:22": {"id": "h10-44-0-7:port:22", "kind": "port", "label": "ssh :22",
 			"detail": {"banner": "-"}}}
-	_check("h43 3d: tower hit maps to ip", WorldModel.hit_addr(buildings["h10-0-0-7:host"]) == "10.44.0.7")
-	_check("h43 3d: port hit is not an address", WorldModel.hit_addr(buildings["h10-0-0-7:port:22"]) == "")
+	_check("h43 3d: tower hit maps to ip", WorldModel.hit_addr(buildings["h10-44-0-7:host"]) == "10.44.0.7")
+	_check("h43 3d: port hit is not an address", WorldModel.hit_addr(buildings["h10-44-0-7:port:22"]) == "")
 	_check("h43 3d: junk hit is not an address", WorldModel.hit_addr({}) == "" and WorldModel.hit_addr(null) == "")
-	_check("h43 3d: district maps to ip", WorldModel.district_addr(districts, hosts, buildings, "h10-0-0-7:neighbor") == "10.44.0.7")
-	_check("h43 3d: district tower fallback", WorldModel.district_addr(districts, {}, buildings, "h10-0-0-7:neighbor") == "10.44.0.7")
+	_check("h43 3d: district maps to ip", WorldModel.district_addr(districts, hosts, buildings, "h10-44-0-7:neighbor") == "10.44.0.7")
+	_check("h43 3d: district tower fallback", WorldModel.district_addr(districts, {}, buildings, "h10-44-0-7:neighbor") == "10.44.0.7")
 	_check("h43 3d: own district has no address", WorldModel.district_addr(districts, hosts, buildings, "kernel:core") == "")
 	_check("h43 3d: unknown district", WorldModel.district_addr(districts, hosts, buildings, "nope") == "")
 	sections += 1

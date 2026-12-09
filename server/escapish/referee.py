@@ -379,8 +379,11 @@ class Referee:
 
     @staticmethod
     def validate_exposure(obj, allowed, err=None):
+        # H45 item 5: an unknown verdict records WHICH evidence was missing ("needs"),
+        # so the crew can queue a follow-up probe instead of a dead end.
         if not isinstance(obj, dict):
-            return {"exposure": "unknown", "why": "No ruling (%s)." % (err or "malformed reply"), "sources": []}
+            return {"exposure": "unknown", "why": "No ruling (%s)." % (err or "malformed reply"),
+                    "sources": [], "needs": "a readable ruling from the Ref Hound"}
         e = obj.get("exposure") if obj.get("exposure") in EXPOSURES else "unknown"
         srcs = []
         for s in obj.get("sources") or []:
@@ -389,6 +392,14 @@ class Referee:
                 srcs.append({"title": str((s.get("title") if isinstance(s, dict) else "") or allowed[u])[:140],
                              "url": u})
         why = str(obj.get("why") or "")[:400]
-        if e != "unknown" and (not srcs or not why):
-            e, why = "unknown", (why + " (unsourced, so: unknown)").strip()
-        return {"exposure": e, "why": why, "sources": srcs[:5]}
+        needs = ""
+        if e != "unknown":
+            if not srcs:
+                needs = "a citable source (OSV or vendor advisory) for this CVE"
+            if not why:
+                needs = (needs + "; " if needs else "") + "a stated reason"
+            if needs:
+                e, why = "unknown", (why + " (unsourced, so: unknown)").strip()
+        else:
+            needs = "probe output or a sourced advisory that settles whether this CVE applies"
+        return {"exposure": e, "why": why, "sources": srcs[:5], "needs": needs}

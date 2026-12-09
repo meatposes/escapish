@@ -307,7 +307,7 @@ func _render(o: Vector2, pw: float, do_draw: bool, scr := 0.0, band := Rect2(), 
 			var ec: Color = es[1]
 			draw_rect(er, Palette.with_alpha(ec, 0.10))
 			draw_rect(Rect2(er.position, Vector2(4, er.size.y)), ec)
-			g.text(er.position + Vector2(12, 18), "CVE EXPOSURE: " + str(es[0]), 13, ec)
+			g.text(er.position + Vector2(12, 18), Palette.exposure_header(ed), 13, ec)
 			var yy := er.position.y + 22
 			for ln in why:
 				yy += 17

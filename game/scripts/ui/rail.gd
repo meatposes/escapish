@@ -1012,6 +1012,25 @@ func _roster_has(roster: Array, id: String) -> bool:
 	return false
 
 
+## H45 item 6: badge chips for a vuln chest in the real snapshot shape
+## (server checks.py: kev = list of CVE ids, epss = 0..1 score, patch_now = bool).
+static func vuln_badges(c: Dictionary) -> Array:
+	var out: Array = []
+	var kev: Variant = c.get("kev", null)
+	if typeof(kev) == TYPE_ARRAY and not (kev as Array).is_empty():
+		out.append("KEV")
+	# NOTE: GDScript `or` yields a bool, so no `x or 0` defaulting here.
+	var epss_raw: Variant = c.get("epss", 0)
+	var epss := 0.0
+	if typeof(epss_raw) == TYPE_FLOAT or typeof(epss_raw) == TYPE_INT:
+		epss = float(epss_raw)
+	if epss > 0.0:
+		out.append("EPSS %.1f%%" % (epss * 100.0))
+	if bool(c.get("patch_now", false)):
+		out.append("PATCH NOW")
+	return out
+
+
 static func _fit_static(gl: Glyphs, s: String, w: float, size: int) -> String:
 	if gl.text_w(s, size) <= w:
 		return s
@@ -1141,6 +1160,10 @@ func _draw_chest_row(r: Rect2, c: Dictionary) -> void:
 	var tag := sev.to_upper()
 	g.text(Vector2(tx, r.position.y + 14), tag, 11, col)
 	var cx := tx + g.text_w(tag, 11) + 6
+	var stx := status.replace("_", " ").to_upper()
+	if is_new:
+		stx = "NEW!"
+	var chip_end := r.end.x - 12 - g.text_w(stx, 11)  # chips stop before the status text
 	if WorldModel.is_ally_chest(c):
 		cx = _chip(Vector2(cx, r.position.y + 3), "ON " + str(c.get("ally", "")).to_upper(), Palette.ALLY).end.x + 4
 	if bool(c.get("hypothesis", false)):
@@ -1148,11 +1171,16 @@ func _draw_chest_row(r: Rect2, c: Dictionary) -> void:
 	var ex: Variant = c.get("exposure", null)
 	if typeof(ex) == TYPE_DICTIONARY:
 		var es := Palette.exposure_style(str((ex as Dictionary).get("exposure", "")))
-		if str(es[0]) != "" and cx + g.text_w(str(es[0]), 10) + 60 < r.end.x:
-			_chip(Vector2(cx, r.position.y + 3), str(es[0]), es[1])
-	var stx := status.replace("_", " ").to_upper()
-	if is_new:
-		stx = "NEW!"
+		if str(es[0]) != "" and cx + g.text_w(str(es[0]), 10) + 8 < chip_end:
+			cx = _chip(Vector2(cx, r.position.y + 3), str(es[0]), es[1]).end.x + 4  # the next chip starts after it
+	# H45 item 6: KEV / EPSS % / PATCH NOW badges from the real snapshot shape
+	# (checks.py: kev = CVE id list, epss = 0..1 score, patch_now = bool).
+	for bl in vuln_badges(c):
+		var bw := g.text_w(str(bl), 10) + 12
+		if cx + bw > chip_end:
+			break
+		var bcol := Palette.RED if str(bl) == "KEV" else (Palette.AMBER if str(bl).begins_with("EPSS") else Palette.GREEN)
+		cx = _chip(Vector2(cx, r.position.y + 3), str(bl), bcol, str(bl) == "PATCH NOW").end.x + 4
 	g.text(Vector2(r.end.x - 6 - g.text_w(stx, 11), r.position.y + 14), stx, 11, Palette.status_color(status))
 	var title := str(c.get("title", ""))
 	var dim := status in ["verified", "accepted"]

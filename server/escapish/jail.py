@@ -55,6 +55,10 @@ FORMS = {
     # H37 item 3: plain `snap list` - snapd 2.78 rejects --no-pager
     # ("error: unknown flag"), and snap list does not page anyway.
     "snap": [["snap", "list"]],
+    # H45 item 4: npm global inventory + Go buildinfo. Both read-only; `go`
+    # only ever runs `version`/`version -m`, never build/install.
+    "npm": [["npm", "ls", "-g", "--depth=0", "--json"]],
+    "go": [["go", "version"], ["go", "version", "-m", r"[/~][A-Za-z0-9_./-]+"]],
     # Local documentation for the Referee: a man page by plain name, pager forced to cat.
     "man": [["man", "-P", "cat", r"[a-z0-9][a-z0-9._+-]{0,40}"]],
 }

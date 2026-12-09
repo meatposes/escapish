@@ -566,7 +566,7 @@ def _normalize_base_version(distro, ver):
         return "%s.%s" % (m.group(1), m.group(2)) if m else ""
     if distro == "ubuntu":
         m = re.fullmatch(r"\d{2}\.\d{2}", v)
-        return m.group(1) if m else ""
+        return v if m else ""
     return ""
 
 
@@ -683,7 +683,14 @@ def parse_image_inspect(res, world=None):
                 info["base"], info["base_version"] = distro.lower(), ver
                 info["eco"] = research.image_ecosystem(distro, ver)
                 info["eol"] = research.base_eol(distro, ver, scanned_at)
+                # H45 item 3: base is known but OSV has no ecosystem for it -> the image
+                # is inventoried, yet its packages can never be queried.
+                info["eco_missing"] = ("" if info["eco"] else
+                                       "base %s %s has no OSV ecosystem mapping" % (info["base"], ver))
                 updated += 1
+            else:
+                info["eco_missing"] = ("no base label and not a distro-named image - the base OS "
+                                       "cannot be read without exec into the container")
     for info in imgs.values():
         info["scanned_at"] = scanned_at
     return {"data": {"container_images": imgs}, "buildings": _image_blds(imgs),
@@ -699,6 +706,19 @@ def _pypi_argvs(world):
     argvs = [["ls", "-la", PYPI_ROOT]]
     for d in (world or {}).get("_pypi_distinfos", [])[:500]:
         argvs.append(["cat", "%s/%s/METADATA" % (PYPI_ROOT, d)])
+    return argvs
+
+
+# H45 item 4: Go binaries carry their module versions in buildinfo. Two-stage
+# like pypi: check the toolchain + discover ~/go/bin, then `go version -m`
+# each binary found on the previous pass.
+GO_BINS_DIR = "~/go/bin"
+
+
+def _go_argvs(world):
+    argvs = [["go", "version"], ["ls", "-la", GO_BINS_DIR]]
+    for b in (world or {}).get("_go_bins", [])[:20]:
+        argvs.append(["go", "version", "-m", b])
     return argvs
 
 
@@ -727,6 +747,70 @@ def parse_pypi(res, world=None):
     say = "Found %d Python dist-info dirs" % len(dirs) if not res[1:] \
         else "Inventoried %d system Python packages" % len(pk)
     return {"data": {"pypi": pk, "_pypi_distinfos": dirs[:500]}, "buildings": blds, "say": say}
+
+
+# ------------------------------------------------- H45 item 4: npm / Go / Cargo
+def parse_npm(res, world=None):
+    """`npm ls -g --json` -> data["npm"] {name: version}. No npm -> honest skip."""
+    if not res or not res[0]["ok"]:
+        return {"data": {"npm": {}},
+                "say": "No npm here; skipped the global JavaScript inventory"}
+    pk = {}
+    try:
+        doc = json.loads(res[0]["out"] or "{}")
+    except ValueError:
+        doc = {}
+    for name, info in (doc.get("dependencies") or {}).items():
+        ver = (info or {}).get("version") or ""
+        if name and ver:
+            pk[name] = ver
+    return {"data": {"npm": pk},
+            "say": "Inventoried %d global npm packages" % len(pk)}
+
+
+def parse_cargo(res, world=None):
+    """`cat ~/.cargo/.crates2.json` -> data["cargo"] {name: version}."""
+    if not res or not res[0]["ok"]:
+        return {"data": {"cargo": {}},
+                "say": "No cargo registry here; skipped the Rust inventory"}
+    pk = {}
+    try:
+        doc = json.loads(res[0]["out"] or "{}")
+    except ValueError:
+        doc = {}
+    for name, info in (doc.get("installs") or {}).items():
+        ver = (info or {}).get("version") or ""
+        if name and ver:
+            pk[name] = ver
+    return {"data": {"cargo": pk},
+            "say": "Inventoried %d cargo-installed Rust crates" % len(pk)}
+
+
+def parse_go(res, world=None):
+    """`go version -m` buildinfo -> data["go"] {module: version}.
+
+    res[0] is the toolchain check: without go installed the whole source is
+    skipped, per the brief. res[1] discovers ~/go/bin; res[2:] read buildinfo.
+    """
+    if not res or not res[0]["ok"]:
+        return {"data": {"go": {}},
+                "say": "No go toolchain here; skipped the Go buildinfo inventory"}
+    bins = [r["name"] for r in (parse_ls_l(res[1]["out"]) if res[1]["ok"] else [])
+            if r["type"] in ("-", "l")]
+    mods = {}
+    for r in res[2:]:
+        if not r["ok"]:
+            continue
+        for line in (r["out"] or "").splitlines():
+            fields = [p.strip() for p in line.split("\t") if p.strip()]
+            if len(fields) >= 3 and fields[0] in ("mod", "dep"):
+                name, ver = fields[1], fields[2]
+                if name and ver.startswith("v") and len(mods) < 200:
+                    mods[name] = ver
+    say = ("Found %d Go binaries in %s; buildinfo on the next pass" % (len(bins), GO_BINS_DIR)
+           if len(res) <= 2 else "Inventoried %d Go modules from buildinfo" % len(mods))
+    return {"data": {"go": mods, "_go_bins": ["%s/%s" % (GO_BINS_DIR, b) for b in bins[:20]]},
+            "say": say}
 
 
 def _snap_say(r0):
@@ -824,6 +908,15 @@ RECIPES = [
       why="System Python packages are a CVE source the dpkg list misses.", every=6 * 3600),
     R(id="snap", role="fs", district="filesystem", argv=[["snap", "list"]], parse=parse_snap,
       why="Snaps bypass the distro package manager and age on their own track.", every=6 * 3600),
+    R(id="npm", role="fs", district="filesystem", argv=[["npm", "ls", "-g", "--depth=0", "--json"]],
+      parse=parse_npm, why="Global npm packages are a CVE source dpkg and pip both miss.",
+      every=6 * 3600),
+    R(id="cargo", role="fs", district="filesystem", argv=[["cat", "~/.cargo/.crates2.json"]],
+      parse=parse_cargo, why="Cargo-installed Rust binaries live outside the distro package manager.",
+      every=6 * 3600),
+    R(id="go", role="fs", district="filesystem", argv=_go_argvs, parse=parse_go,
+      why="Go binaries carry their module versions in buildinfo; dpkg cannot see them.",
+      every=6 * 3600),
     # ---- NET agent
     R(id="addr", role="net", district="network", argv=[["ip", "-j", "addr", "show"]], parse=parse_addr,
       why="Which networks am I plugged into?", every=1800),

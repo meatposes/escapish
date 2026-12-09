@@ -394,7 +394,8 @@ class World:
             if sealed_ref:
                 c = None
             bld = f["building"] if f["building"] in s["buildings"] else self._fallback_building(f["building"])
-            fields = {k: f[k] for k in ("severity", "title", "evidence", "explain", "fix", "cve", "deps")}
+            fields = {k: f[k] for k in ("severity", "title", "evidence", "explain", "fix", "cve", "deps",
+                                        "kev", "epss", "patch_now") if k in f}
             if c is None:
                 s["chest_n"] += 1
                 cid = "chest-%04d" % s["chest_n"]
@@ -529,7 +530,8 @@ class World:
 
     def _public_chest(self, c):
         return {k: c.get(k) for k in ("id", "severity", "status", "title", "district", "building", "evidence",
-                                      "explain", "fix", "cve", "found_at", "justification")}
+                                      "explain", "fix", "cve", "found_at", "justification",
+                                      "kev", "epss", "patch_now")}
 
     def _touch_client(self):
         now = self.clock()
@@ -636,9 +638,12 @@ class World:
                                             "thought", "district", "said")}
                 pa["mapping"] = self.progress(a["district"]) if a.get("district") in dmap else 0.0
                 agents.append(pa)
+            # H45 item 1: Patch-now (fixable + KEV/high EPSS) first, then KEV,
+            # then EPSS score, then distro severity, then newest first.
             chests = sorted((self._public_chest(c) for c in s["chests"].values()),
-                            key=lambda c: (c["status"] not in OPEN, -checks.SEV_ORDER.index(c["severity"]),
-                                           -c["found_at"]))
+                            key=lambda c: (c["status"] not in OPEN, -int(bool(c.get("patch_now"))),
+                                           -int(bool(c.get("kev"))), -float(c.get("epss") or 0.0),
+                                           -checks.SEV_ORDER.index(c["severity"]), -c["found_at"]))
             n_open = sum(1 for c in s["chests"].values() if c["status"] in OPEN and c["severity"] in
                          ("medium", "high", "critical"))
             res = s["data"].get("research") or {}

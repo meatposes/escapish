@@ -152,7 +152,7 @@ Add a range with **public internet addresses** and Escapish asks you to confirm 
 ## 5. Play
 
 - **The map** shows your machine as a city. Each part of your system is a district. Other machines on your network appear as blocks around it. Drag to move. Use the mouse wheel to zoom. Press `F` to see everything.
-- **Chests** are problems the crew found. Open one to read what is wrong, why it matters, and how to fix it. After you fix it, press **I FIXED IT**. The crew checks again. If a problem is OK for you, press **ACCEPT RISK** and write a short reason.
+- **Chests** are problems the crew found. Open one to read what is wrong, why it matters, and how to fix it. After you fix it, press **I FIXED IT**. The crew checks again. Vulnerability chests carry badges: **KEV** (known to be exploited in the wild), **EPSS %** (how likely an exploit is), and **PATCH NOW** for the ones that are fixable and actually dangerous. If a problem is OK for you, press **ACCEPT RISK** and write a short reason.
 - **The crew** walks the map. Click a character to see what it is doing and what it has learned.
 - **Addresses.** Every machine the crew finds gets its own card: its names, open ports, services, certificates and the problems found on it. Open the **ADDRESSES** tab, or click a block on the map.
 - **Questions.** When the crew wants to try a new check, it may ask you first. Open the **QUESTIONS** tab, then press **APPROVE** or **DENY**.

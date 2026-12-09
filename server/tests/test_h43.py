@@ -475,7 +475,7 @@ class BackfillTests(unittest.TestCase):
     """H43 3b: pre-profile worlds get data["addresses"] seeded from data["neighbors"] -
     pure data work, no network I/O, idempotent."""
 
-    NB = {"10.44.0.7": {"host_id": "h10-0-0-7", "label": "nas", "why": "sweep",
+    NB = {"10.44.0.7": {"host_id": "h10-44-0-7", "label": "nas", "why": "sweep",
                        "scanned": True, "ports": [22, 443],
                        "banners": {"22": "SSH-2.0-OpenSSH_9.6p1", "443": "nginx/1.18.0"}}}
 

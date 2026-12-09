@@ -17,6 +17,7 @@ Copyright 2026 The Escapish Authors. Licensed under the [Apache License 2.0](LIC
 Most of Escapish stays on your machine, but not all of it:
 
 - **CVE lookups:** the names and versions of installed packages go to [OSV.dev](https://osv.dev) to check for known vulnerabilities.
+- **Exploit data:** the game downloads CISA's public list of [exploited vulnerabilities](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) (nothing is sent), and sends the CVE IDs it found to [FIRST.org's EPSS API](https://www.first.org/epss/) for exploit-likelihood scores.
 - **The AI model:** your questions, and check output with secrets removed, go to the model service you configure. If that service is on your own machine, nothing leaves it.
 - **Web search (SearXNG):** search queries and tool names go to the search server you configure.
 - **Pairing:** a paired game receives your whole map, including the evidence in your findings. Only pair with people you trust.

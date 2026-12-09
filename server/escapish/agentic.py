@@ -39,6 +39,18 @@ PREFIX = {"kernel": "k", "users": "u", "filesystem": "fs", "network": "net", "se
           "schedule": "sch", "logs": "log"}
 
 
+def queue_followup(data, p, key, v, t):
+    """H45 item 5: an unknown exposure verdict is not a dead end. Record WHICH evidence
+    was missing and queue ONE follow-up probe idea for the agent that asked, deduped per
+    key and capped at 20, so the crew can re-probe instead of forgetting."""
+    ideas = data.setdefault("probe_ideas", [])
+    if any(i.get("key") == key for i in ideas):
+        return
+    ideas.append({"key": key, "agent": p.get("by"), "cve": p.get("cve"),
+                  "needs": v.get("needs") or "more evidence", "t": t})
+    del ideas[:-20]
+
+
 def settings(cfg):
     a = dict(DEFAULTS)
     a.update((cfg or {}).get("agentic") or {})
@@ -352,6 +364,9 @@ class Agentic:
         if key:
             with self.w.lock:
                 self.w.s["data"].setdefault("exposures", {})[key] = v
+                if v["exposure"] == "unknown":
+                    # H45 item 5: record the missing evidence + one follow-up probe idea.
+                    queue_followup(self.w.s["data"], p, key, v, self.clock())
                 self.w._dirty = True
         self.props.finish(p["id"], "exposure: %s" % v["exposure"])
         if c.get("key"):
@@ -735,6 +750,8 @@ class Agentic:
             a["notebook"] = [n["text"] for n in ag["notebook"].get(a["id"], [])[-10:]]
             a["stats"] = dict(dict.fromkeys(STAT_KEYS, 0), **ag["stats"].get(a["id"], {}))
         exps = data.get("exposures") or {}
+        # H45 item 5: unknown verdicts publish what evidence is missing + the queued probe.
+        out["probe_ideas"] = [dict(i) for i in (data.get("probe_ideas") or [])]
         hyps = data.get("hypotheses") or {}
         for c in out["chests"]:
             raw = s["chests"].get(c["id"])
@@ -743,7 +760,7 @@ class Agentic:
             key = raw.get("key", "")
             if key in exps:
                 e = exps[key]
-                c["exposure"] = {k: e.get(k) for k in ("exposure", "why", "sources", "cve")}
+                c["exposure"] = {k: e.get(k) for k in ("exposure", "why", "sources", "cve", "needs")}
             if key.startswith("hyp:"):
                 h = hyps.get(key[4:]) or {}
                 c["hypothesis"] = not h.get("confirmed")

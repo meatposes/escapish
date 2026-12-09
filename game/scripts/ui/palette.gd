@@ -111,5 +111,16 @@ static func exposure_style(e: String) -> Array:
 	return ["", TEXT_DIM]
 
 
+## H45 item 5: the exposure header on a chest; an unknown verdict names the
+## missing evidence ("unknown - needs X") instead of dead-ending.
+static func exposure_header(ed: Dictionary) -> String:
+	var lbl := "CVE EXPOSURE: " + str(exposure_style(str(ed.get("exposure", "")))[0])
+	if str(ed.get("exposure", "")) == "unknown":
+		var needs := str(ed.get("needs", ""))
+		if needs != "":
+			lbl += " - NEEDS " + needs.to_upper()
+	return lbl
+
+
 static func with_alpha(c: Color, a: float) -> Color:
 	return Color(c.r, c.g, c.b, a)
