@@ -2,14 +2,14 @@
 
 An idle discovery game about **your own machine**. A crew of pixel companions explores the real system the game runs on, plus your LAN. Every real thing they find builds part of a glowing blueprint city. Every real problem drops a **loot chest**: a security finding with evidence, a plain-language explanation and a fix. Open chests, fix things, watch the city go from red to secure. There is no clock and no win state, because your system keeps changing. Design: `../GAME_DESIGN_SPEC.md`. New here? Start with the [README](../README.md).
 
-Everything is **read-only**. Probes run from a fixed allowlist (no shell). Network discovery is plain TCP connects inside your own subnets, and nothing on your system is changed.
+Probes are read-only and run from a fixed allowlist, no shell. Network discovery is plain TCP connects inside your own subnets.
 
 ## What you get
 - **A living map** of your machine and your LAN, built only from real discoveries. Findings become **loot chests** you triage: open, fix (then the crew re-verifies), or accept with a written reason.
 - **A crew of 9** (plus REF HOUND) with real recipes: OS, packages, services, cron, Docker, SSH, logs, zombies, TLS certs on neighbors, CVE exposure via OSV.dev.
-- **An agentic layer** (optional): the crew proposes its own probes. Every proposal passes a deterministic prescreen, a Referee that researches and can only tighten, and (by default) your approval. Approved probes become **learned tests** that re-run on a schedule; each test expires after 30 days and asks for re-approval.
+- **An agentic layer**: the crew proposes its own probes. Every proposal passes a deterministic prescreen, a Referee that researches and can only tighten, and (by default) your approval. Approved probes become **learned tests** that re-run on a schedule; each test expires after 30 days and asks for re-approval.
 - **A living Rulebook**: the crew's own review of its findings, with severities you can override by exact container name or image digest.
-- **Multiplayer** (optional): pair a second game with a 6-digit code; both maps merge into allied cities, with encrypted traffic and read-only ally chests.
+- **Multiplayer**: pair a second game with a 6-digit code; both maps merge into allied cities, with encrypted traffic and read-only ally chests.
 - **A settings menu** that edits the server live (LLM endpoint, crew pace and roles, subnets, autonomy), protected by an admin token.
 - **`--self-check`**: a preflight that runs every probe once through the jail plus the environment checks, prints a redacted table, writes `selfcheck.json`.
 - **Linux and Windows**: browser, native, Docker, and a self-contained Windows zip (client + embedded Python server + PowerShell catalog).
@@ -17,11 +17,9 @@ Everything is **read-only**. Probes run from a fixed allowlist (no shell). Netwo
 ## Requirements (fresh clone)
 - **Python 3.11+**: the server itself needs nothing else (stdlib only; nothing to pip-install).
 - **Godot 4.7.2**: `./escapish serve` builds the web client, so serving needs Godot too - without it `serve` dies with "no Godot 4.7.2 binary". One command gets it: `./escapish fetch-godot` (downloads the two pinned files, verifies sha256, extracts with Python - no `unzip` needed). Or point `GODOT=` at your own Godot 4.7.2 binary. On minimal systems the binary may print `libfontconfig.so.1 missing` - harmless for headless use (tests, exports).
-- **Optional, all cleanly OFF without them:**
-  - Docker, for `./escapish docker` sandbox mode.
-  - An OpenAI-compatible LLM endpoint: the optional brain (off by default; see [LLM brain](#llm-brain-optional)).
-  - A web-search endpoint: off by default; set `search_url` in the Settings menu or `server/escapish.toml`.
-  - A second machine, for multiplayer pairing.
+- **An OpenAI-compatible LLM endpoint**: the crew's brain (see [LLM brain](#llm-brain)).
+- **A SearXNG endpoint** with the JSON format on: REF HOUND's research. Set `search_url` in the Settings menu or `server/escapish.toml`.
+- **Also useful:** Docker (sandbox for T2 probes, or `./escapish docker`) and a second machine for pairing.
 - **Commands:** `./escapish fetch-godot` (toolchain), `./escapish test` (server + client suites), `./escapish serve` (play), `./escapish build windows` / `build linux` / `build web` (client bundles).
 
 ## Run it
@@ -48,8 +46,8 @@ The client remembers the token. Lost it? `cat ~/.config/escapish/admin.token`; d
 
 **Self-check (preflight).** Before first launch on a machine, especially a fresh Windows PC: `python3 server/world_server.py --self-check` (Linux) or `escapish-server.cmd --self-check` (Windows bundle). It runs every probe recipe once through the jail plus the environment checks (config dir and its restrictions, Docker sandbox, search endpoint, LLM endpoint and key presence, peer port), prints a redacted table and writes `<config dir>/selfcheck.json`. Exit 0 = all critical items pass, 1 = a critical item failed (the table says which), 2 = the report could not be written. The LLM key and admin token are scrubbed from the table and the JSON. It does not start the game.
 
-## LLM brain (optional)
-The characters speak in their own voices, and you can **ASK** them about any chest, through any OpenAI-compatible endpoint (Ollama, vLLM, OpenAI, Anthropic's compat API…). Configure it in the Settings menu (LLM BRAIN, with a Test button) or in `server/escapish.toml` under `[llm]`. The key comes from an env var (`api_key_env`) or a key file (default `~/.config/escapish/llm.key`, chmod 600). Without a key everything still works; only the voices and ASK are off. Note what leaves the machine: your questions and redacted probe output go to the LLM endpoint; if you enable web search, tool names and queries go to that search endpoint. The settings UI says so next to the LLM URL.
+## LLM brain
+The characters speak in their own voices, and you can **ASK** them about any chest, through any OpenAI-compatible endpoint (Ollama, vLLM, OpenAI, Anthropic's compat API…). Configure it in the Settings menu (LLM BRAIN, with a Test button) or in `server/escapish.toml` under `[llm]`. The key comes from an env var (`api_key_env`) or a key file (default `~/.config/escapish/llm.key`, chmod 600). Without one, the crew has no voices, no ASK and invents no checks. Note what leaves the machine: your questions and redacted probe output go to the LLM endpoint; with web search set, tool names and queries go to that search endpoint. The settings UI says so next to the LLM URL.
 
 ## Layout
 - `server/`: the world server (Python 3.11+, stdlib only)

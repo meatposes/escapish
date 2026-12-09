@@ -17,15 +17,15 @@ You open chests and fix problems. The crew checks your fix. The city slowly turn
 | Git | To download the code | `git --version` |
 | Godot 4.7.2 | Builds the game screen. `./escapish fetch-godot` downloads the right version for you. | |
 | A web browser | To play (or the Windows/Linux app) | |
+| **Local AI endpoint**: any OpenAI-compatible chat API (Ollama, vLLM, llama.cpp server, LM Studio) | The crew's brain: they talk, you **ASK** them about a chest, and they invent their own checks. | `http://localhost:11434/v1` (Ollama), `http://localhost:8000/v1` (vLLM) |
+| **SearXNG endpoint** with the JSON format turned on | REF HOUND looks things up before it rules on a new check. | `http://localhost:8888` |
 
-**Optional (the game plays without them):**
+**Also useful:**
 
-| What | What it adds | Example |
-|---|---|---|
-| **Local AI endpoint**: any OpenAI-compatible chat API (Ollama, vLLM, llama.cpp server, LM Studio) | The crew talks, you can **ASK** them about a chest, and they invent new checks for you to approve. Without it, the crew still maps your system and finds chests. | `http://localhost:11434/v1` (Ollama) or `http://localhost:8000/v1` (vLLM) |
-| **SearXNG endpoint**: a SearXNG instance with the JSON format turned on | The Referee looks up commands on the web before it rules on a new check. Without it, the Referee rules from what it already knows. | `http://localhost:8888` |
-| Docker | Lets riskier read-only checks run in a locked-down sandbox, and lets you run the whole game in a container. | |
-| A second computer running Escapish | Pairing: two games become allied cities. | |
+| What | What it adds |
+|---|---|
+| Docker | A locked-down sandbox for riskier read-only checks, or the whole game in a container. |
+| A second computer running Escapish | Pairing: two games become allied cities. |
 
 SearXNG has the JSON format turned off by default. Turn it on in its `settings.yml`:
 
@@ -57,9 +57,7 @@ Want to play from another computer? Use `./escapish serve --lan` and open `https
 
 *Screenshots from the built-in demo world. Every name and address in them is made up.*
 
-**Escapish only looks. It does not change your system.** All checks are read-only. The crew does not log in to other machines or send attacks. Network checks are simple connections inside the address ranges you choose.
-
-**Before you run it, read the [disclaimer](DISCLAIMER.md):** what it does, what leaves your computer, and why you should only scan what you own.
+Read the [disclaimer](DISCLAIMER.md) before you run it.
 
 This page tells you how to start, set up and run the game. For full details, see [docs/REFERENCE.md](docs/REFERENCE.md).
 
@@ -93,7 +91,7 @@ cd escapish
 ./escapish fetch-godot
 ```
 
-`fetch-godot` downloads Godot, checks the files are correct, and puts them in `container/`. It may print `libfontconfig.so.1 missing`. That is fine. You can ignore it.
+`fetch-godot` downloads Godot, checks the files are correct, and puts them in `container/`. It may print `libfontconfig.so.1 missing`. Ignore it.
 
 Already have Godot 4.7.2? Tell Escapish where it is instead:
 
@@ -115,7 +113,7 @@ Open this address in your browser:
 
 **https://127.0.0.1:8099**
 
-Your browser will show a security warning. This is normal. Escapish makes its own certificate on your machine, and your browser does not know it yet. Choose "Advanced" and then "Continue" (the words change by browser). You only do this once.
+Your browser will complain about the certificate. Escapish makes its own, so accept it once ("Advanced", then "Continue", or whatever your browser calls it).
 
 To stop the game, press `Ctrl+C` in the terminal. Your world is saved. When you start again, the crew continues where they stopped.
 
@@ -126,8 +124,8 @@ To stop the game, press `Ctrl+C` in the terminal. Your world is saved. When you 
 The first time you open the game, a short setup appears. You can change every choice later in **MENU > SETTINGS**.
 
 1. **NAME YOUR WORLD.** Pick a name. Other players you pair with will see it.
-2. **LLM BRAIN** (optional). An AI model gives the crew their voices. It lets you **ASK** them questions about a chest. It also lets the crew invent new checks. Enter the address of any OpenAI-compatible service, the model name, and a key if the service needs one. Press **Test** to check it works. **No AI model? That is fine.** Leave this off. The crew still maps your system and finds chests.
-3. **WHAT TO EXPLORE.** These are the address ranges the crew may look at. Leave it empty to use the private networks this computer is on. This is the safe choice for most people.
+2. **LLM BRAIN.** The crew's brain: their voices, **ASK**, and the new checks they invent. Enter the address of any OpenAI-compatible service, the model name, and a key if the service needs one. Press **Test** to check it works.
+3. **WHAT TO EXPLORE.** These are the address ranges the crew may look at. Leave it empty to use the private networks this computer is on.
 4. **AUTONOMY.** This controls who approves new checks the crew invents.
    - **Ask me**: every new idea comes to you first.
    - **Referee**: a Referee character can approve safe, read-only checks by itself. It can only make a check stricter, never looser.
@@ -143,13 +141,11 @@ You can press **SKIP SETUP** to use the defaults.
 | OpenAI | `https://api.openai.com/v1` | `gpt-5-mini` |
 | Anthropic | `https://api.anthropic.com/v1` | `claude-haiku-5-5` |
 
-**What leaves your computer:** when the AI model is on, your questions and the check results (with secrets removed) go to that AI service. If you use a service on your own machine, like Ollama, nothing leaves your computer.
+**What leaves your computer:** your questions and check results (secrets removed) go to the AI service you set. Run it locally and nothing leaves.
 
-### Public addresses: a warning
+### Public addresses
 
-Most people should only scan private address ranges. Examples are `192.168.x.x`, `10.x.x.x` and `172.16.x.x` to `172.31.x.x`.
-
-If you add a range that includes **public internet addresses**, Escapish warns you and asks you to confirm. Some people own public addresses and want to check them. That is allowed. **Only scan addresses you own or have permission to test.** While a public range is on, the game shows **PUBLIC SCAN ON** at the top of the screen.
+Add a range with **public internet addresses** and Escapish asks you to confirm it, then shows **PUBLIC SCAN ON** for as long as it's on. Own the addresses, or have permission to test them.
 
 ---
 

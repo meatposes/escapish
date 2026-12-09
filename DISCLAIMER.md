@@ -1,12 +1,10 @@
 # Disclaimer
 
-Escapish is a hobby project: an idle game that looks at your own computer and network and tells you what it finds. Read this before you run it.
+Escapish is a hobby project: an idle game that looks at your own computer and network and tells you what it finds.
 
 Copyright 2026 The Escapish Authors. Licensed under the [Apache License 2.0](LICENSE). This page adds to the licence. It does not replace it.
 
 ## What it does
-
-Escapish looks. It does not touch.
 
 - It runs read-only checks on the computer it runs on. Built-in checks come from a fixed allowlist. Checks the crew invents must pass a safety screen and, by default, your approval. Nothing runs through a shell.
 - It looks at the network address ranges you choose. If you choose none, it uses the private networks that computer is already on.
@@ -19,9 +17,9 @@ Escapish looks. It does not touch.
 Most of Escapish stays on your machine, but not all of it:
 
 - **CVE lookups:** the names and versions of installed packages go to [OSV.dev](https://osv.dev) to check for known vulnerabilities.
-- **The AI model** (optional, off by default): your questions, and check output with secrets removed, go to the model service you configure. If that service is on your own machine, nothing leaves it.
-- **Web search** (optional, off by default): search queries and tool names go to the search server you configure.
-- **Pairing** (optional): a paired game receives your whole map, including the evidence in your findings. Only pair with people you trust.
+- **The AI model:** your questions, and check output with secrets removed, go to the model service you configure. If that service is on your own machine, nothing leaves it.
+- **Web search (SearXNG):** search queries and tool names go to the search server you configure.
+- **Pairing:** a paired game receives your whole map, including the evidence in your findings. Only pair with people you trust.
 
 Your world file and settings stay on your machine. The admin token and the AI key are never written to logs, the world file or the self-check report.
 

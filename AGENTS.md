@@ -8,6 +8,7 @@ Every branch is named after a character who could join the crew in a later relea
 
 | Work | Branch |
 |---|---|
+| Docs tone: say what it does, skip the reassurance; AI and SearXNG are requirements | `sass-squatch` |
 | CVE triage (KEV, EPSS, distro status) | `zigbee-zombee` |
 
 - Don't reuse a name from the current crew: Noodle, CVE Gremlin, Daemon Familiar, Env Var Hoarder, Cron Cuckoo, TLS Tortoise, Patch Owl, Log Moth, Ref Hound, Zombie Process.
