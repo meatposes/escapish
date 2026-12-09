@@ -2,7 +2,7 @@
 
 Escapish is an idle game about **your own computer and your own network**.
 
-A crew of small pixel characters looks at the real machine the game runs on. They also look at your local network. Each real thing they find becomes part of a glowing city map. Each real problem becomes a **loot chest**. A chest holds a security finding, the proof, a plain explanation, and a fix.
+A crew of small pixel characters looks at the real machine the game runs on. They also look at your local network. Each real thing they find becomes part of a glowing city map. Each real problem drops a **loot chest**: what's wrong, the evidence, what it means in plain English, and ideas on what to fix (or accept as risk).
 
 You open chests and fix problems. The crew checks your fix. The city slowly turns from red to green.
 
