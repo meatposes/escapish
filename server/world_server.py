@@ -46,6 +46,14 @@ from escapish import selfcheck as selfcheck_mod, settings as settings_mod  # noq
 from escapish import quests as quests_mod, rulebook as rulebook_mod  # noqa: E402
 from escapish import sealing as sealing_mod  # noqa: E402
 
+_NUL_RE = re.compile(r"(\\+)u0000")
+
+
+def _no_nul(text):
+    """JSON text with every escaped NUL as a space. An odd run of backslashes before u0000 is an
+    escape; an even run is a literal backslash followed by the letters u0000 (left alone)."""
+    return _NUL_RE.sub(lambda m: m.group(1)[:-1] + " " if len(m.group(1)) % 2 else m.group(0), text)
+
 # unpair is NOT dead: peers.reject() is its handler (state -> "seen", pairing key and
 # ally shares cleared, "Unpaired from" logged) and the client's UNPAIR button posts it
 # (world_model.gd / world_client.gd / test_blueprint.gd). Verified 2026-12-04 (H28 item 9).
@@ -231,7 +239,9 @@ def make_handler(world, root, brain):
             return "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
 
         def _json(self, code, obj, etag=None):
-            data = json.dumps(obj, separators=(",", ":")).encode()
+            # a NUL already stored in the world (older /proc reads, banners) becomes a space on the wire:
+            # Godot's JSON parser warns on every one (~300 console errors a minute)
+            data = _no_nul(json.dumps(obj, separators=(",", ":"))).encode()
             self.send_response(code)
             self.send_header("Content-Type", "application/json")
             self.send_header("Cache-Control", "no-store")

@@ -98,7 +98,7 @@ def tcp_probe(ip, port, banner=False, timeout=CONNECT_TIMEOUT):
                 return True, ""
             s.settimeout(1.0)
             try:
-                return True, s.recv(96).decode("ascii", "replace").strip()
+                return True, "".join(c if c.isprintable() else " " for c in s.recv(96).decode("ascii", "replace")).strip()
             except OSError:
                 return True, ""
     except OSError:

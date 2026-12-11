@@ -173,7 +173,8 @@ def run(argv, cwd=None):
             kw = {}
         p = subprocess.run(canon, capture_output=True, timeout=TIMEOUT_S * (4 if os.name == "nt" else 1),
                            cwd=cwd or ("C:\\" if os.name == "nt" else "/"), env=env, **kw)
-        out = (p.stdout + (b"\n" + p.stderr if p.stderr else b""))[:MAX_OUTPUT].decode("utf-8", "replace")
+        # NUL separates /proc/<pid>/cmdline args: show it as a space (a raw NUL breaks the client JSON)
+        out = (p.stdout + (b"\n" + p.stderr if p.stderr else b""))[:MAX_OUTPUT].replace(b"\x00", b" ").decode("utf-8", "replace")
         return {"argv": canon, "ok": p.returncode == 0, "rc": p.returncode, "out": out,
                 "ms": int((time.monotonic() - t0) * 1000), "error": None}
     except subprocess.TimeoutExpired:

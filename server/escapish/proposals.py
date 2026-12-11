@@ -169,7 +169,7 @@ def host_run(argv, timeout=HOST_TIMEOUT_S):
         return {"argv": argv, "ok": False, "rc": 124, "out": "", "ms": timeout * 1000, "error": "timeout"}
     except OSError as e:
         return {"argv": argv, "ok": False, "rc": 127, "out": "", "ms": 0, "error": str(e)}
-    out = (p.stdout + (b"\n" + p.stderr if p.stderr else b""))[:jail.MAX_OUTPUT].decode("utf-8", "replace")
+    out = (p.stdout + (b"\n" + p.stderr if p.stderr else b""))[:jail.MAX_OUTPUT].replace(b"\x00", b" ").decode("utf-8", "replace")
     return {"argv": argv, "ok": p.returncode == 0, "rc": p.returncode, "out": out,
             "ms": int((time.monotonic() - t0) * 1000), "error": None}
 
