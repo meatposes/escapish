@@ -223,6 +223,17 @@ class Proposals:
             ps = self.prescreen(argv, purpose, self.nets(), preblocks=False)
         ps = {"ok": ps["ok"], "tier": ps["tier"], "reasons": list(ps["reasons"]), "argv": ps.get("argv"),
               "lifted": list(ps.get("lifted") or []), "not_installed": bool(ps.get("not_installed"))}
+        # A bare command that is not on this machine (`ls` on Windows) is a fact even when the
+        # inventory is empty or stale and the pre-blocks switch is OFF: never a T3 question.
+        nf = [r for r in (ps["lifted"] or ps["reasons"]) if vetting.is_not_found(r)]
+        if nf and not ps["not_installed"]:
+            name = argv[0] if argv and isinstance(argv[0], str) else ""
+            with self.w.lock:
+                toolbox.record_missing(self.w.s["data"], name, self.clock())
+            fact = toolbox.classify(name, (self.w.s.get("data") or {}).get("toolbox") or {})
+            ps = {"ok": False, "tier": None, "argv": None, "lifted": [], "not_installed": True,
+                  "reasons": [fact["reason"] if fact else "'%s' is not installed on this machine (%s)" % (name, nf[0])]}
+            return ps
         if ps["ok"] and ps["tier"] == "T2" and not self.sandbox_ok():
             ps["tier"] = "T3"
             ps["reasons"].append("no sandbox here: runs on the host only with your approval")

@@ -618,9 +618,7 @@ func _draw_static() -> void:
 		grp.append(l)
 		trunks[key] = grp
 	for key in trunks:
-		var grp: Array = trunks[key]
-		for i in grp.size():
-			_link_offsets[str((grp[i] as Dictionary).get("id", ""))] = (float(i) - float(grp.size() - 1) * 0.5) * 0.5
+		_link_offsets.merge(trunk_lanes(trunks[key]))
 	for lv in model.link_list():
 		var l: Dictionary = lv
 		if str(l.get("kind", "")) != "threat":
@@ -832,12 +830,17 @@ func _draw_block(d: Dictionary, blk: Dictionary, top: float) -> void:
 		for cid in WorldModel._arr(b, "chests"):
 			chest_ids.append(cid)
 	_block_index[bid] = {"blk": blk, "threats": threats, "worst": worst}
-	# footprint: the block fills its slot, inset a little per tier
+	# The TIER is the silhouette - a shack, a house, an office block, a
+	# skyscraper - so growth reads at a glance; the district only tints it.
 	var x := float(blk.get("x", 0))
 	var y := float(blk.get("y", 0))
-	var pad := 0.3 if tier in ["hut", "house"] else 0.2
-	var w := maxf(0.3, 1.0 - pad * 2.0)
-	var hgt := tier_height(tier, int(blk.get("floors", 1))) * ease(clampf(ap, 0.0, 1.0), 0.4)
+	var floors := int(blk.get("floors", 1))
+	var fw := block_footprint(tier)
+	var pad := (1.0 - fw) * 0.5
+	var x0 := x + pad
+	var y0 := y + pad
+	var grow := ease(clampf(ap, 0.0, 1.0), 0.4)
+	var hgt := tier_height(tier, floors) * grow
 	var tint: Color = Glyphs.style(worst, clampf(ap * 1.4, 0.0, 1.0), false)["col"]
 	if worst == "threat":
 		tint = Palette.RED
@@ -849,45 +852,65 @@ func _draw_block(d: Dictionary, blk: Dictionary, top: float) -> void:
 				tint = Palette.CYAN_BRIGHT
 			"apartment":
 				tint = Palette.AMBER
-			"house":
-				tint = Palette.GREEN
-			"mansion":
+			"house", "mansion":
 				tint = Palette.GREEN
 			"office":
 				tint = Palette.TEAL
 	var fst := {"col": Palette.with_alpha(tint, tint.a * clampf(ap * 1.4, 0.0, 1.0)), "fill": 0.12,
 				"dash": false, "glow": true, "a": ap, "state": worst}
-	g.box(x + pad, y + pad, w, w, top, top + hgt, fst)
-	# family decor: two or three extra calls, never a crowd
-	match family:
-		"highrise":
-			var thin := Palette.with_alpha(tint, 0.4)
-			for v in [0.35, 0.7]:
-				_sv_layer.draw_line(g.fy(x + pad, y + pad, w, w, top, top + hgt, 0.12, v), g.fy(x + pad, y + pad, w, w, top, top + hgt, 0.88, v), thin, 1.0)
-			_sv_layer.draw_line(g.p(x + 0.5, y + 0.5, top + hgt), g.p(x + 0.5, y + 0.5, top + hgt + 0.3), thin, 1.0)
-		"apartment":
-			# courtyard block: the top face keeps an inner court
-			var court := PackedVector2Array([g.ftop(x + pad, y + pad, w, w, top + hgt, 0.28, 0.28), g.ftop(x + pad, y + pad, w, w, top + hgt, 0.72, 0.28),
-					g.ftop(x + pad, y + pad, w, w, top + hgt, 0.72, 0.72), g.ftop(x + pad, y + pad, w, w, top + hgt, 0.28, 0.72)])
-			g.fill(court, Palette.with_alpha(Palette.INK, 0.55))
-		"house", "mansion":
-			# pitched roof to an apex
-			var apex := g.p(x + 0.5, y + 0.5, top + hgt + (0.3 if family == "mansion" else 0.22))
-			var rc := Palette.with_alpha(tint.darkened(0.25), 0.9)
-			g.fill(PackedVector2Array([g.ftop(x + pad, y + pad, w, w, top + hgt, 1.0, 0.0), g.ftop(x + pad, y + pad, w, w, top + hgt, 1.0, 1.0), apex]), rc)
-			g.fill(PackedVector2Array([g.ftop(x + pad, y + pad, w, w, top + hgt, 0.0, 1.0), g.ftop(x + pad, y + pad, w, w, top + hgt, 1.0, 1.0), apex]), rc)
+	var thin := Palette.with_alpha(tint, 0.38)
+	var roof_top := top + hgt
+	match tier:
+		"hut", "house":
+			# walls + a pitched roof; a house also gets a door
+			g.box(x0, y0, fw, fw, top, top + hgt, fst)
+			var rise := (0.16 if tier == "hut" else 0.26) * grow
+			var apex_a := g.p(x0 + fw * 0.5, y0, top + hgt + rise)
+			var apex_b := g.p(x0 + fw * 0.5, y0 + fw, top + hgt + rise)
+			var rc := Palette.with_alpha(tint.darkened(0.3), 0.92)
+			g.fill(PackedVector2Array([g.p(x0 + fw, y0, top + hgt), g.p(x0 + fw, y0 + fw, top + hgt), apex_b, apex_a]), rc)
+			_sv_layer.draw_line(apex_a, apex_b, Palette.with_alpha(tint, 0.9), 1.0)
+			_sv_layer.draw_line(apex_b, g.p(x0 + fw, y0 + fw, top + hgt), Palette.with_alpha(tint, 0.7), 1.0)
+			_sv_layer.draw_line(apex_b, g.p(x0, y0 + fw, top + hgt), Palette.with_alpha(tint, 0.7), 1.0)
+			if tier == "house":
+				_sv_layer.draw_line(g.fy(x0, y0, fw, fw, top, top + hgt, 0.45, 0.0), g.fy(x0, y0, fw, fw, top, top + hgt, 0.45, 0.6), thin, 1.0)
+				_sv_layer.draw_line(g.fy(x0, y0, fw, fw, top, top + hgt, 0.45, 0.6), g.fy(x0, y0, fw, fw, top, top + hgt, 0.6, 0.6), thin, 1.0)
+				_sv_layer.draw_line(g.fy(x0, y0, fw, fw, top, top + hgt, 0.6, 0.6), g.fy(x0, y0, fw, fw, top, top + hgt, 0.6, 0.0), thin, 1.0)
+			roof_top = top + hgt + rise
 		"office":
-			var thin := Palette.with_alpha(tint, 0.35)
-			for v in [0.4, 0.75]:
-				_sv_layer.draw_line(g.fx(x + pad, y + pad, w, w, top, top + hgt, 0.1, v), g.fx(x + pad, y + pad, w, w, top, top + hgt, 0.9, v), thin, 1.0)
+			# a wide flat-roofed block: one window band per two floors
+			g.box(x0, y0, fw, fw, top, top + hgt, fst)
+			var bands := clampi(floors / 2, 2, 7)
+			for i in bands:
+				var v := (float(i) + 0.6) / (float(bands) + 0.4)
+				_sv_layer.draw_line(g.fx(x0, y0, fw, fw, top, top + hgt, 0.1, v), g.fx(x0, y0, fw, fw, top, top + hgt, 0.9, v), thin, 1.0)
+				_sv_layer.draw_line(g.fy(x0, y0, fw, fw, top, top + hgt, 0.1, v), g.fy(x0, y0, fw, fw, top, top + hgt, 0.9, v), thin, 1.0)
+			# rooftop plant
+			var ru := fw * 0.3
+			g.box(x0 + fw * 0.15, y0 + fw * 0.15, ru, ru, top + hgt, top + hgt + 0.12 * grow, fst, false)
+		"skyscraper":
+			# a tower with a setback crown and a mast: the tallest thing in town
+			var h1 := hgt * 0.72
+			g.box(x0, y0, fw, fw, top, top + h1, fst)
+			var cw := fw * 0.66
+			var cx := x0 + (fw - cw) * 0.5
+			g.box(cx, cx - x0 + y0, cw, cw, top + h1, top + hgt, fst)
+			var bands := clampi(floors / 6, 4, 10)
+			for i in bands:
+				var v := (float(i) + 0.5) / float(bands)
+				_sv_layer.draw_line(g.fx(x0, y0, fw, fw, top, top + h1, 0.12, v), g.fx(x0, y0, fw, fw, top, top + h1, 0.88, v), thin, 1.0)
+				_sv_layer.draw_line(g.fy(x0, y0, fw, fw, top, top + h1, 0.12, v), g.fy(x0, y0, fw, fw, top, top + h1, 0.88, v), thin, 1.0)
+			var mast := g.p(x + 0.5, y + 0.5, top + hgt)
+			roof_top = top + hgt + 0.45 * grow
+			_sv_layer.draw_line(mast, g.p(x + 0.5, y + 0.5, roof_top), Palette.with_alpha(tint, 0.8), 1.0)
 	# hit poly: the silhouette (top face + the two visible corners)
 	var hull := PackedVector2Array([
-		g.p(x + pad, y + pad, top + hgt), g.p(x + pad + w, y + pad, top + hgt),
-		g.p(x + pad + w, y + pad, top), g.p(x + pad + w, y + pad + w, top),
-		g.p(x + pad, y + pad + w, top), g.p(x + pad, y + pad + w, top + hgt)])
+		g.p(x0, y0, roof_top), g.p(x0 + fw, y0, roof_top),
+		g.p(x0 + fw, y0, top), g.p(x0 + fw, y0 + fw, top),
+		g.p(x0, y0 + fw, top), g.p(x0, y0 + fw, roof_top)])
 	_block_hits.append({"poly": hull, "id": bid, "kind": "block"})
 	# marks roll up to the block (worst wins, count badge)
-	_draw_marks_at({"state": worst, "chests": chest_ids}, g.p(x + 0.5, y + 0.5, top + hgt))
+	_draw_marks_at({"state": worst, "chests": chest_ids}, g.p(x + 0.5, y + 0.5, roof_top))
 	# small label: the parent name when flagged or near the DETAIL end
 	var parent := str(blk.get("parent", ""))
 	if threats > 0 or worst != "built" or zoom > 0.62:
@@ -1223,29 +1246,44 @@ func _link_pts(l: Dictionary) -> Array:
 
 
 ## Polyline offset sideways in CELL space (keeps bundles iso-aligned).
-func _offset_cells(pts: Array, off: float) -> Array:
-	var out: Array = []
-	for i in range(pts.size()):
-		var a: Vector2 = pts[maxi(i - 1, 0)]
-		var b: Vector2 = pts[mini(i + 1, pts.size() - 1)]
-		var n := Vector2.ZERO
-		if i > 0:
-			var d0 := ((pts[i] as Vector2) - (pts[i - 1] as Vector2)).normalized()
-			n += Vector2(-d0.y, d0.x)
-		if i < pts.size() - 1:
-			var d1 := ((pts[i + 1] as Vector2) - (pts[i] as Vector2)).normalized()
-			n += Vector2(-d1.y, d1.x)
-		n = n.normalized() if n.length() > 0.001 else Vector2(-(b - a).normalized().y, (b - a).normalized().x)
-		var seg_n := Vector2.ZERO
-		if i < pts.size() - 1:
-			var d2 := ((pts[i + 1] as Vector2) - (pts[i] as Vector2)).normalized()
-			seg_n = Vector2(-d2.y, d2.x)
-		else:
-			var d3 := ((pts[i] as Vector2) - (pts[i - 1] as Vector2)).normalized()
-			seg_n = Vector2(-d3.y, d3.x)
-		var k := maxf(n.dot(seg_n), 0.5)
-		out.append((pts[i] as Vector2) + n * off / k)
+## Every offset point lies exactly on its legs' offset lines: a mitre at
+## gentle corners, a bevel (two points) at sharp ones. A clamped mitre put
+## the corner off the shared leg, so links sharing a trunk but turning
+## different ways at the hub fanned out into a band of near-parallel lines.
+static func offset_cells(pts: Array, off: float) -> Array:
+	var n := pts.size()
+	if n < 2 or absf(off) < 0.0001:
+		return pts.duplicate()
+	# per-leg normals from the leg's CANONICAL direction, so two links running
+	# the same leg in opposite directions still land on the same side
+	var legs: Array = []
+	for i in range(n - 1):
+		var d := ((pts[i + 1] as Vector2) - (pts[i] as Vector2)).normalized()
+		var c := d if (d.x > 0.0001 or (absf(d.x) <= 0.0001 and d.y > 0.0)) else -d
+		legs.append({"d": d, "o": Vector2(-c.y, c.x) * off})
+	var out: Array = [(pts[0] as Vector2) + (legs[0]["o"] as Vector2)]
+	for i in range(1, n - 1):
+		var p: Vector2 = pts[i]
+		var a0: Vector2 = p + (legs[i - 1]["o"] as Vector2)
+		var a1: Vector2 = p + (legs[i]["o"] as Vector2)
+		var d0: Vector2 = legs[i - 1]["d"]
+		var d1: Vector2 = legs[i]["d"]
+		var den := d0.x * d1.y - d0.y * d1.x
+		var hit := Vector2.INF
+		if absf(den) > 0.0001:
+			var t := ((a1 - a0).x * d1.y - (a1 - a0).y * d1.x) / den
+			hit = a0 + d0 * t
+		if hit != Vector2.INF and hit.distance_to(p) <= absf(off) * 2.0:
+			out.append(hit)
+		else:  # sharp turn or a side switch: bevel - each point on its own leg's line
+			out.append(a0)
+			out.append(a1)
+	out.append((pts[n - 1] as Vector2) + (legs[n - 2]["o"] as Vector2))
 	return out
+
+
+func _offset_cells(pts: Array, off: float) -> Array:
+	return offset_cells(pts, off)
 
 
 func _proj(pts: Array, z: float) -> PackedVector2Array:
@@ -1338,6 +1376,22 @@ static func block_structures(n: int) -> Array:
 	return out
 
 
+## Subway lanes: ONE fixed lane per link kind across the whole map, so
+## links of a kind overlap exactly wherever their routes share a trunk (one
+## line, splitting at the hubs) and kinds never sit on top of each other.
+## Before, every link leaving a station got its own half-cell lane - 60 LAN
+## links made a 30-cell band of parallel lines. -> {link id: offset}. Pure.
+const KIND_LANES := {"conduit": 0.0, "wire": 0.62, "ally": -0.75}
+
+
+static func trunk_lanes(grp: Array) -> Dictionary:
+	var out := {}
+	for lv in grp:
+		var l: Dictionary = lv
+		out[str(l.get("id", ""))] = float(KIND_LANES.get(str(l.get("kind", "conduit")), 0.0))
+	return out
+
+
 ## H47 item 3: the hover label - "OFFICE  /etc  23 floors  (3 threats)".
 static func block_label(tier: String, parent: String, floors: int, threats: int) -> String:
 	var s := "%s  %s  %d floors" % [tier.to_upper(), parent, floors]
@@ -1348,15 +1402,31 @@ static func block_label(tier: String, parent: String, floors: int, threats: int)
 
 ## H47 item 3: block height grows with floors (the city grows UP).
 static func tier_height(tier: String, floors: int) -> float:
+	var f := float(maxi(1, floors))
 	match tier:
 		"hut":
-			return 0.35
+			return 0.22
 		"house":
-			return 0.6
+			return 0.38 + minf(f, 4.0) * 0.04
 		"office":
-			return 1.1
+			return 0.95 + minf(f, 16.0) * 0.065
 		"skyscraper":
-			return 1.6 + minf(float(floors), 64.0) * 0.02
+			return 3.0 + minf(f, 64.0) * 0.05
+	return 0.5
+
+
+## The footprint each tier fills in its slot (cells): a shack is small, an
+## office block is wide, a tower is slimmer than the office it outgrew.
+static func block_footprint(tier: String) -> float:
+	match tier:
+		"hut":
+			return 0.4
+		"house":
+			return 0.56
+		"office":
+			return 0.8
+		"skyscraper":
+			return 0.66
 	return 0.5
 
 
@@ -1434,16 +1504,16 @@ func _draw_link(l: Dictionary) -> void:
 		if ally_off:
 			wcol = Glyphs.ghost_col(Palette.ALLY)
 			dcol = Glyphs.ghost_col(Palette.ALLY)
-		for off in [-0.2, 0.2]:
+		for off in [0.0]:
 			var pp := _proj(_offset_cells(pts, off + base), z)
 			if active:
-				g.gline(pp, wcol, 2.4)
+				g.gline(pp, wcol, 2.6)
 			else:
 				g.dashed(pp, dcol, 2.0, 9.0, 7.0, 0.0)
 		if active:
 			# H41 item 6: no travelling dots - a breathing glow rides the
 			# animated layer instead (batched in _draw_link_anims).
-			_link_anims.append({"pts": pts, "z": z, "col": Palette.ALLY, "ph": link_phase(str(l.get("id", "")))})
+			_link_anims.append({"pts": _offset_cells(pts, base), "z": z, "col": Palette.ALLY, "ph": link_phase(str(l.get("id", "")))})
 		return
 	if kind == "wire":
 		for off in [-0.08, 0.08]:
@@ -1454,7 +1524,7 @@ func _draw_link(l: Dictionary) -> void:
 				g.dashed(pp, Palette.with_alpha(Palette.CYAN, 0.35), 1.0, 6.0, 5.0, 0.0)
 		if active:
 			# H41 item 6: breathing glow on the animated layer (batched).
-			_link_anims.append({"pts": pts, "z": z, "col": Palette.CYAN_BRIGHT, "ph": link_phase(str(l.get("id", "")))})
+			_link_anims.append({"pts": _offset_cells(pts, base), "z": z, "col": Palette.CYAN_BRIGHT, "ph": link_phase(str(l.get("id", "")))})
 		return
 	# conduit: cable tray + 5 cables
 	var half := 0.42
@@ -1502,7 +1572,7 @@ func _draw_link(l: Dictionary) -> void:
 		s += 0.75
 	if active:
 		# H41 item 6: breathing glow on the animated layer (batched).
-		_link_anims.append({"pts": pts, "z": z, "col": Palette.CYAN, "ph": link_phase(str(l.get("id", "")))})
+		_link_anims.append({"pts": _offset_cells(pts, base), "z": z, "col": Palette.CYAN, "ph": link_phase(str(l.get("id", "")))})
 
 
 func _draw_threat_link(l: Dictionary) -> void:

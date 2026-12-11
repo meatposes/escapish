@@ -15,7 +15,7 @@ import threading
 import time
 
 from . import checks, city_growth, learned, llm, netscan, referee as referee_mod, rulebook, toolbox, vetting
-from .proposals import Proposals
+from .proposals import OPEN_STATES, Proposals
 from .sandbox import Sandbox
 
 REFEREE_ID = "referee"
@@ -157,11 +157,14 @@ class Agentic:
             if not data.get("not_installed_pass"):  # H46 item 6
                 data["not_installed_pass"] = self._migrate_not_installed()
                 self.w._dirty = True
+            if not data.get("not_installed_pass2"):  # questions asked while the inventory was empty
+                data["not_installed_pass2"] = self._migrate_not_installed(open_only=True)
+                self.w._dirty = True
             if not data.get("dup_questions_pass"):  # H48 item 2
                 data["dup_questions_pass"] = self.props.collapse_duplicate_questions()
                 self.w._dirty = True
 
-    def _migrate_not_installed(self):
+    def _migrate_not_installed(self, open_only=False):
         """H46 item 6: one-shot, reversible. The old prescreen phrased an unresolvable binary as a
         T3 question ("binary 'x' not found in ..."); a missing tool is a fact, not a question. Mark
         the stuck cards not_installed, keeping the old status/outcome in the pass record so the
@@ -171,7 +174,9 @@ class Agentic:
             for pid, p in list(self.w.s["proposals"].items()):
                 ps = p.get("prescreen") or {}
                 hits = [r for r in (ps.get("reasons") or []) if "not found in" in str(r)]
-                if not hits or p.get("status") == "not_installed":
+                if not hits or p.get("status") == "not_installed" or p.get("kind") == "docker_exec":
+                    continue
+                if open_only and p.get("status") not in OPEN_STATES:
                     continue
                 marked[pid] = {"status": p.get("status"), "outcome": p.get("outcome")}
                 p["status"] = "not_installed"

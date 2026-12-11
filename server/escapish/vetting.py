@@ -603,6 +603,23 @@ def prescreen(argv, purpose="", nets=None, nt=None, which=None, realpath=None, j
     return _prescreen(argv, purpose, nets, nt, which, realpath, jail_validate, True)
 
 
+def _container_which(name, dirs):
+    """docker exec inner binary: lives in the container's /usr/bin as far as the host can tell."""
+    return "/usr/bin/" + name
+
+
+def _container_realpath(path):
+    return path
+
+
+NOT_FOUND_RE = re.compile(r"^binary '[^']*' not found in ")
+
+
+def is_not_found(reason):
+    """A resolve failure for a bare command name: a fact about this machine, never a question."""
+    return bool(NOT_FOUND_RE.match(str(reason or "")))
+
+
 def _prescreen(argv, purpose, nets, nt, which, realpath, jail_validate, preblocks):
     nt = (os.name == "nt") if nt is None else nt
     nets = nets or []
@@ -671,7 +688,12 @@ def _prescreen(argv, purpose, nets, nt, which, realpath, jail_validate, preblock
         container, inner = argv[2], argv[3:]
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", container):
             return shape("docker exec: bad container name %r" % container[:40])
-        ps_inner = _prescreen(inner, purpose, nets, nt, which, realpath, jail_validate, preblocks)
+        # The inner command runs INSIDE the (Linux) container, not on this host: judge it
+        # as POSIX, and its binary is the container's (the host - Windows or a host that
+        # lacks the tool - cannot say it is "not installed" there). Every name/flag/path
+        # rule still applies.
+        ps_inner = _prescreen(inner, purpose, nets, False, _container_which, _container_realpath,
+                              jail_validate, preblocks)
         if not ps_inner["ok"]:
             return block("docker exec: the inner command does not pass the prescreen: "
                          + "; ".join(ps_inner["reasons"]))

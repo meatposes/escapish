@@ -2284,6 +2284,34 @@ func _test_h47_blocks() -> void:
 		and BlueprintMap.tier_height("house", 4) < BlueprintMap.tier_height("office", 16)
 		and BlueprintMap.tier_height("office", 16) < BlueprintMap.tier_height("skyscraper", 64)
 		and BlueprintMap.tier_height("skyscraper", 49) < BlueprintMap.tier_height("skyscraper", 64))
+	var many: Array = []
+	for i in 60:
+		many.append({"id": "l%d" % i, "kind": "conduit"})
+	var lanes: Dictionary = BlueprintMap.trunk_lanes(many)
+	var one_lane := true
+	for k in lanes:
+		if absf(float(lanes[k])) > 0.001:
+			one_lane = false
+	_check("lines: 60 links of one kind share ONE lane (no 30-cell band)", one_lane and lanes.size() == 60)
+	var two: Dictionary = BlueprintMap.trunk_lanes([{"id": "a", "kind": "ally"}, {"id": "b", "kind": "conduit"}, {"id": "c", "kind": "conduit"}])
+	_check("lines: each kind gets its own lane", float(two["a"]) != float(two["b"]) and two["b"] == two["c"])
+	var elsewhere: Dictionary = BlueprintMap.trunk_lanes([{"id": "z", "kind": "ally"}])
+	_check("lines: a kind's lane is the same from every station (trunks merge)", elsewhere["z"] == two["a"])
+	# two routes share the trunk (0,0)->(0,10) then turn opposite ways; offset,
+	# the shared leg must stay one line (same points), not fan apart
+	var ra: Array = BlueprintMap.offset_cells([Vector2(0, 0), Vector2(0, 10), Vector2(-6, 4)], -0.75)
+	var rb: Array = BlueprintMap.offset_cells([Vector2(0, 0), Vector2(0, 10), Vector2(6, 16)], -0.75)
+	_check("lines: a shared trunk stays one line through a sharp turn",
+		(ra[0] as Vector2).is_equal_approx(rb[0]) and is_equal_approx((ra[1] as Vector2).x, (rb[1] as Vector2).x)
+		and is_equal_approx((ra[1] as Vector2).x, (ra[0] as Vector2).x))
+	var fwd: Array = BlueprintMap.offset_cells([Vector2(0, 0), Vector2(0, 10)], 0.75)
+	var back: Array = BlueprintMap.offset_cells([Vector2(0, 10), Vector2(0, 0)], 0.75)
+	_check("lines: a leg run either way sits on the same side", is_equal_approx((fwd[0] as Vector2).x, (back[0] as Vector2).x))
+	_check("growth: a shack is smaller than a house is smaller than an office",
+		BlueprintMap.block_footprint("hut") < BlueprintMap.block_footprint("house")
+		and BlueprintMap.block_footprint("house") < BlueprintMap.block_footprint("office"))
+	_check("growth: the smallest skyscraper towers over the biggest office",
+		BlueprintMap.tier_height("skyscraper", 17) > BlueprintMap.tier_height("office", 16) * 1.3)
 	_check("h47: the plate shrinks to the block bounds",
 		BlueprintMap.blocks_bounds([{"x": 2.0, "y": 3.0, "w": 1, "h": 1}, {"x": 6.0, "y": 1.0, "w": 1, "h": 1}])
 		== Rect2(2.0, 1.0, 5.0, 3.0))
