@@ -531,8 +531,40 @@ def parse_docker_ps(res, world=None):
                    "Docker refused the listing (%s)" % (res[0]["error"] or res[0]["out"][:60].strip())}
 
 
+def parse_docker_network(res, world=None):
+    """H49 item 3: `docker network ls --format {{json .}}` json lines ->
+    data["docker_networks"] {name: {id, driver, scope}} + one switch building
+    per network and a rack overview. Read-only network enumeration; the
+    containers' IPs/ports come from `docker inspect` (NetworkSettings), not
+    from this listing - the jail allows neither `docker network inspect`."""
+    nets = {}
+    if res[0]["ok"]:
+        for line in res[0]["out"].splitlines():
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            nets[d.get("Name", "?")] = {"id": (d.get("ID") or "")[:12],
+                                        "driver": d.get("Driver", "") or "",
+                                        "scope": d.get("Scope", "") or ""}
+    blds = [_bld("containers", "switch", n, "ct", "net", n,
+                 detail={"driver": v["driver"] or "-", "scope": v["scope"] or "-"})
+            for n, v in sorted(nets.items())]
+    if nets:
+        drivers = ", ".join(sorted({v["driver"] for v in nets.values() if v["driver"]})) or "-"
+        blds.append(_bld("containers", "rack", "NETWORKS %d" % len(nets), "ct", "nets",
+                         detail={"drivers": drivers}))
+    say = ("%d docker networks; containers sharing a bridge reach each other" % len(nets)) if res[0]["ok"] \
+        else "Docker refused the network listing (%s)" % ((res[0]["error"] or res[0]["out"][:60]).strip() or "n/a")
+    return {"data": {"docker_networks": nets}, "buildings": blds, "say": say}
+
+
 def parse_docker_inspect(res, world=None):
     out = {}
+    container_ips = {}
     for r in res:
         try:
             arr = json.loads(r["out"] or "[]")
@@ -542,13 +574,34 @@ def parse_docker_inspect(res, world=None):
             name = d.get("Name", "?").lstrip("/")
             hc = d.get("HostConfig", {}) or {}
             mounts = [m.get("Source", "") for m in d.get("Mounts", []) or []]
+            # H49 item 3: NetworkSettings -> this container's IP per network + published ports
+            ns = d.get("NetworkSettings") or {}
+            nets = {}
+            for netname, cfg in (ns.get("Networks") or {}).items():
+                cfg = cfg or {}
+                ip = str(cfg.get("IPAddress", "") or "")
+                if ip and ip != "0.0.0.0":  # skip a disconnected network slot
+                    nets[netname] = {"ip": ip, "gw": str(cfg.get("Gateway", "") or ""),
+                                     "prefix": cfg.get("IPPrefixLen", "")}
+            ports = []
+            for pk in (ns.get("Ports") or {}):
+                num = str(pk).split("/")[0]
+                if num.isdigit():
+                    ports.append(int(num))
             out[name] = {"privileged": bool(hc.get("Privileged")), "net": hc.get("NetworkMode", ""),
                          "pid": hc.get("PidMode", ""), "cap_add": hc.get("CapAdd") or [],
                          "sock": any(m.endswith("docker.sock") for m in mounts),
                          "host_root": any(m == "/" for m in mounts), "user": (d.get("Config") or {}).get("User", ""),
-                         "restart": (hc.get("RestartPolicy") or {}).get("Name", "")}
-    return {"data": {"container_cfg": out}, "buildings": [],
-            "say": "Inspected %d containers' privileges and mounts" % len(out)}
+                         "restart": (hc.get("RestartPolicy") or {}).get("Name", ""),
+                         "nets": nets, "ports": ports}
+            # H49 item 3: flat container-IP -> {container, network, ports, gateway}
+            # built here while nets/ports are still concrete. Only IPs Docker
+            # reports are ever touched; the bridge range is not swept.
+            for netname, nc in nets.items():
+                container_ips[nc["ip"]] = {"container": name, "network": netname,
+                                           "ports": list(ports), "gateway": nc.get("gw") or ""}
+    return {"data": {"container_cfg": out, "container_ips": container_ips}, "buildings": [],
+            "say": "Inspected %d containers' privileges, mounts and network IPs" % len(out)}
 
 
 # ---------------------------------------------------------------- containers: images
@@ -941,6 +994,10 @@ RECIPES = [
     R(id="docker_ps", role="svc", district="containers",
       argv=[["docker", "ps", "-a", "--no-trunc", "--format", "{{json .}}"]], parse=parse_docker_ps,
       why="Mapping the container yard.", every=900, requires="docker_sock"),
+    R(id="docker_network", role="svc", district="containers",
+      argv=[["docker", "network", "ls", "--format", "{{json .}}"]], parse=parse_docker_network,
+      why="Which bridges do the containers share? Containers on one bridge reach each other.", every=1800,
+      requires="docker_sock"),
     R(id="docker_inspect", role="svc", district="containers", argv=_docker_inspect_argvs, parse=parse_docker_inspect,
       why="Privileged containers and socket mounts are escape hatches to the host.", every=1800,
       requires="containers"),

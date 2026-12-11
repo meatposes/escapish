@@ -12,7 +12,7 @@ signal chest_clicked(chest_id: String)  # H43 3c: a chest row opens the chest ca
 const KNOWN_KEYS := [
 	"first_seen", "last_seen", "sources", "profiled_at", "profile_runs",
 	"profile_sources", "ports", "rdns", "mac", "vendor", "http", "tls",
-	"refused", "cve",
+	"refused", "cve", "device",
 ]
 
 var ip := ""
@@ -85,6 +85,23 @@ static func cve_lines(rec: Dictionary) -> Array:
 	return out
 
 
+static func device_lines(rec: Dictionary) -> Array:
+	## H49 item 2: rec["device"] (the server's identify() guess) -> display lines.
+	## First line is "guess, confidence"; the rest are the clues. [] when there
+	## is no guess (we never show an invented device).
+	var dev: Dictionary = _d(rec.get("device", {}))
+	var guess := str(dev.get("guess", ""))
+	if guess == "":
+		return []
+	var conf := str(dev.get("confidence", ""))
+	var out: Array = [guess + (", " + conf if conf != "" else "")]
+	var clues: Variant = dev.get("clues", [])
+	if typeof(clues) == TYPE_ARRAY:
+		for c in clues:
+			out.append(str(c))
+	return out
+
+
 func show_address(ip_str: String, record: Dictionary, context := {}) -> void:
 	ip = ip_str
 	rec = record
@@ -123,6 +140,7 @@ func _render(o: Vector2, pw: float, do_draw: bool, scr := 0.0, band := Rect2()) 
 	var y := o.y + 22.0 - scr
 	# each section gates its draw calls on band visibility (WebGL call cost)
 	y = _head(x, y, cw, do_draw and _vis(band, y, 90.0))
+	y = _device(x, y, cw, do_draw and _vis(band, y, 80.0))
 	y = _ports(x, y, cw, do_draw and _vis(band, y, 140.0))
 	y = _cves(x, y, cw, do_draw and _vis(band, y, 80.0))
 	y = _buildings(x, y, cw, do_draw and _vis(band, y, 110.0))
@@ -179,6 +197,20 @@ func _head(x: float, y: float, cw: float, dd: bool) -> float:
 func refused_line() -> String:
 	var rf := str(rec.get("refused", ""))
 	return "" if rf == "" else "scan refused: " + rf
+
+
+func _device(x: float, y: float, cw: float, dd: bool) -> float:
+	## H49 item 2: what the profile thinks this device is - a "guess, confidence"
+	## summary line followed by the clues that produced it.
+	var lines := device_lines(rec)
+	if lines.is_empty():
+		return y
+	y = _section(x, y, cw, "DEVICE", dd)
+	for i in range(lines.size()):
+		var head := i == 0
+		y = _line(x if head else x + 10.0, y, lines[i], dd,
+				12 if head else 10, Palette.CYAN if head else Palette.TEXT_DIM)
+	return y + 4.0
 
 
 func _ports(x: float, y: float, cw: float, dd: bool) -> float:

@@ -19,6 +19,7 @@ Routes (see docs/WORLD_CONTRACT.md):
   GET  /api/llm/status, POST /api/chests/<id>/ask   (LLM brain, optional)
   POST /api/proposals/<id>/decide                    (agentic layer: once|always|deny)
   POST /api/proposals/<id>/rerule                    (agentic layer: re-ask after a failed ruling)
+  POST /api/agentic/shapes/forget                    (agentic layer: forget an approved command shape)
   POST /api/rulebook/<amd-id>/decide, /api/rulebook/rollback, /api/rulebook/review, /api/quests/<id>/abandon
   GET/PUT /api/settings, POST /api/llm/test, POST /api/server/restart   (settings.py; writes need admin)
   GET  everything else -> static files from --dir (the Godot web export)
@@ -455,6 +456,24 @@ def make_handler(world, root, brain):
                 if world.agentic is None:
                     return self._json(503, {"error": "the agentic layer is off ([agentic] / no LLM key)"})
                 return self._json(*world.agentic.props.rerule(pr.group(1)))
+            if u.path == "/api/agentic/shapes/forget":
+                # H48 item 1: the player forgets an approved command shape. Same admin gate
+                # as /decide (it loosens a future approval), same CSRF surface.
+                st = getattr(world, "settings", None)
+                if st is not None and not st.is_admin(self.client_address[0], self.headers):
+                    return self._json(403, {"error": "admin token required to forget a shape",
+                                            "code": "admin_required"})
+                if world.agentic is None:
+                    return self._json(503, {"error": "the agentic layer is off ([agentic] / no LLM key)"})
+                try:
+                    payload = json.loads(body.decode() or "{}")
+                except ValueError:
+                    return self._json(400, {"error": "body must be JSON"})
+                if not isinstance(payload, dict):
+                    return self._json(400, {"error": "body must be a JSON object"})
+                prop = payload.get("prop") if isinstance(payload.get("prop"), str) else None
+                key = payload.get("shape") if isinstance(payload.get("shape"), str) else None
+                return self._json(*world.agentic.props.forget_shape(prop=prop, shape_key=key))
             pr = PROP_RE.match(u.path)
             if pr:
                 # The human safety gate: only an admin may approve what the crew runs (blocks CSRF + LAN visitors).

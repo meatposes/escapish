@@ -5,7 +5,7 @@ extends SceneTree
 
 var failures := 0
 var sections := 0
-const SECTIONS := 43
+const SECTIONS := 49
 
 
 func _initialize() -> void:
@@ -53,6 +53,13 @@ func _initialize() -> void:
 	_test_h43_map_hit()
 	_test_h45_badges()
 	_test_h46_toolbox()
+	_test_h49_device_card()
+	await _test_h48_profiles()
+
+	_test_h47_art_family()
+	_test_h47_blocks()
+	_test_h47_transit()
+	_test_h47_draw()
 	_check("all %d test sections ran to completion (no script errors)" % SECTIONS, sections == SECTIONS)
 	print("test_blueprint: %d failure(s)" % failures)
 	quit(1 if failures > 0 else 0)
@@ -110,6 +117,159 @@ func _test_h46_toolbox() -> void:
 	dr.free()
 	_check("h46: not_installed is a known proposal status", WorldModel.PROPOSAL_STATUSES.has("not_installed"))
 	_check("h46: rail colours the new status", Rail.STATUS_COLORS.has("not_installed"))
+	sections += 1
+
+
+func _test_h48_profiles() -> void:
+	# H48 items 3+4: grouped chest rows, shape-grouped asks and the per-type profile
+	# card - exercised on the REAL snapshot shape (GET /api/world returns hosts,
+	# chests and questions as LISTS; the group fields ride the chest dicts).
+	var snap := {
+		"hosts": [{"id": "self", "label": "this machine", "os": "linux", "kernel": "6.8.0-generic",
+				  "addr": "192.0.2.20", "kind": "self"}],
+		"districts": [], "links": [], "agents": [], "proposals": [],
+		"chests": [
+			{"id": "chest-0001", "key": "ct-priv:web", "group": "container-privileged", "severity": "critical",
+			 "status": "new", "title": "Container 'web' runs privileged", "fix": "Drop --privileged",
+			 "found_at": 900.0, "district": "self:containers", "building": "self:ct:web"},
+			{"id": "chest-0002", "key": "ct-priv:db", "group": "container-privileged", "severity": "critical",
+			 "status": "new", "title": "Container 'db' runs privileged", "fix": "Drop --privileged",
+			 "found_at": 950.0, "district": "self:containers", "building": "self:ct:db"},
+			{"id": "chest-0003", "key": "ssh-password", "group": "host-ssh", "severity": "high",
+			 "status": "new", "title": "SSH accepts password logins", "fix": "keys only",
+			 "found_at": 990.0, "district": "self:network", "building": "self:net:port:tcp:22"},
+			{"id": "chest-0004", "key": "db-exposed:3306", "group": "service-exposed:database", "severity": "high",
+			 "status": "new", "title": "MySQL listens on every interface", "fix": "bind localhost",
+			 "found_at": 995.0, "district": "self:services", "building": "self:net:port:tcp:3306"},
+			{"id": "chest-0005", "key": "learned:learned-009", "group": "learned-topic:cat/ct:cat /etc/x",
+			 "severity": "low", "status": "opened", "title": "Something odd", "fix": "look",
+			 "found_at": 999.0, "district": "self:containers", "building": "self:containers"},
+		],
+		"questions": [
+			{"id": "prop-0001", "by": "a1", "title": "ports", "kind": "probe",
+			 "argv": ["ss", "-tlnp", "sport", "=", ":8080"], "tier": "T2", "status": "awaiting_you",
+			 "referee": {}, "lifted": [], "options": ["once", "always", "deny"]},
+			{"id": "prop-0002", "by": "a2", "title": "ports again", "kind": "probe",
+			 "argv": ["ss", "-tlnp", "sport", "=", ":9090"], "tier": "T2", "status": "awaiting_you",
+			 "referee": {}, "lifted": [], "options": ["once", "always", "deny"]},
+			{"id": "prop-0003", "by": "a1", "title": "docker caps", "kind": "probe",
+			 "argv": ["docker", "inspect", "web"], "tier": "T2", "status": "awaiting_you",
+			 "referee": {}, "lifted": [], "options": ["once", "always", "deny"]},
+		],
+	}
+	var wm := WorldModel.new()
+	wm.snap = snap
+	# --- pure row builders (no scene) ---
+	_check("h48: group labels are human",
+		   Rail.group_label("container-privileged", "") == "CONTAINERS THAT RUN PRIVILEGED"
+		   and Rail.group_label("host-ssh", "") == "SSH ON THIS HOST")
+	_check("h48: learned-topic groups label with the keeper title",
+		   Rail.group_label("learned-topic:cat/ct:x", "odd thing") == "ODD THING")
+	_check("h48: shape text keeps ports as :<n>",
+		   Rail.shape_text(["ss", "-tlnp", "sport", "=", ":8080"]) == "ss -tlnp sport = :<n>")
+	_check("h48: shape text folds paths to their folder", Rail.shape_text(["cat", "/etc/hosts"]) == "cat /etc")
+	_check("h48: shape args: numbers, ports, pids, paths, literals",
+		   Rail.shape_arg(":9090") == ":<n>" and Rail.shape_arg("1234") == "<n>"
+		   and Rail.shape_arg("/a/b/c") == "/a/b" and Rail.shape_arg("x.conf") == "x.conf")
+	# Claude review on the live snapshot: the server sends "group": null for ungrouped chests,
+	# and one-string filters; top-level paths are their own kind
+	_check("h48: a null group is no group",
+		   Rail.new()._chest_group_rows([{"id": "c1", "group": null}, {"id": "c2", "group": null}]).size() == 2
+		   and Rail.nstr(null) == "")
+	_check("h48: one-string filter shapes like the split form",
+		   Rail.shape_text(["ss", "-tlnp", "sport = :8082"]) == Rail.shape_text(["ss", "-tlnp", "sport", "=", ":9094"]))
+	_check("h48: a top-level path is its own kind", Rail.shape_arg("/home") == "/home" and Rail.shape_arg("/srv/") == "/srv/")
+	var rail0 := Rail.new()
+	var crows: Array = rail0._chest_group_rows(wm.chests_filtered("all"))
+	var group_rows := 0
+	var chest_rows := 0
+	for rv in crows:
+		var row: Dictionary = rv
+		if str(row.get("kind", "")) == "group":
+			group_rows += 1
+		elif str(row.get("kind", "")) == "chest":
+			chest_rows += 1
+	_check("h48: one rail row per chest GROUP (5 chests -> 4 group rows, 0 stand-alones)",
+		   group_rows == 4 and chest_rows == 0)
+	rail0._chest_groups_open["container-privileged"] = true
+	var crows2: Array = rail0._chest_group_rows(wm.chests_filtered("all"))
+	var member_ids: Array = []
+	for rv in crows2:
+		var row: Dictionary = rv
+		if str(row.get("kind", "")) == "chest":
+			member_ids.append(str((row.get("chest", {}) as Dictionary).get("id", "")))
+	_check("h48: an expanded group lists its members as chest rows",
+		   crows2.size() == 6 and member_ids.has("chest-0001") and member_ids.has("chest-0002"))
+	var qrows: Array = rail0._question_rows(wm.questions())
+	var shape_row := {}
+	for rv in qrows:
+		var row: Dictionary = rv
+		if str(row.get("kind", "")) == "shape":
+			shape_row = row
+	_check("h48: same-shape asks collapse into ONE row, the odd one keeps its own",
+		   qrows.size() == 2 and not shape_row.is_empty())
+	_check("h48: the shape row is 'ss -tlnp sport = :<n>' with both asks",
+		   str(shape_row.get("shape", "")) == "ss -tlnp sport = :<n>"
+		   and (shape_row.get("members", []) as Array).size() == 2)
+	rail0.free()
+	# --- the real scene: running SubViewport, drawn rows, synthetic clicks ---
+	var sv := SubViewport.new()
+	sv.size = Vector2(1280, 720)
+	root.add_child(sv)
+	await process_frame
+	var map := BlueprintMap.new()
+	map.name = "Map"
+	sv.add_child(map)
+	var ui := CanvasLayer.new()
+	ui.layer = 10
+	sv.add_child(ui)
+	var rail := Rail.new()
+	rail.name = "Rail"
+	rail.map = map
+	ui.add_child(rail)
+	map.set_map_rect(Rect2(0, 0, 998, 720))
+	rail.position = Vector2(998, 0)
+	rail.size = Vector2(282, 720)
+	rail.model = wm
+	var opened: Array = []
+	rail.chest_selected.connect(func(cid: String) -> void: opened.append(cid))
+	for i in 3:
+		await process_frame
+	var grp := _rail_row(rail, "container-privileged", "chest_group")
+	_check("h48: the chest tab draws the group row", grp.size.x > 0.0)
+	if grp.size.x > 0.0:
+		_push_click(sv, rail.position + grp.get_center())
+		for i in 2:
+			await process_frame
+		_check("h48: clicking the group row expands it",
+			   bool(rail._chest_groups_open.get("container-privileged", false)))
+		_check("h48: expanded members are drawn chest rows",
+			   _rail_row(rail, "chest-0001", "chest").size.x > 0.0
+			   and _rail_row(rail, "chest-0002", "chest").size.x > 0.0)
+		_push_click(sv, rail.position + _rail_row(rail, "chest-0001", "chest").get_center())
+		for i in 2:
+			await process_frame
+		_check("h48: a member row fires chest_selected", opened == ["chest-0001"])
+	var pbtn := _rail_row(rail, "container-privileged", "profile_btn")
+	_check("h48: the group row carries a PROFILE button", pbtn.size.x > 0.0)
+	if pbtn.size.x > 0.0:
+		_push_click(sv, rail.position + pbtn.get_center())
+		for i in 2:
+			await process_frame
+		var card = rail._profile_card
+		_check("h48: PROFILE opens the container profile, laid out",
+			   card != null and card.visible and str(card.kind) == "container"
+			   and str(card.title) == "CONTAINERS THAT RUN PRIVILEGED" and card._panel.size.x > 0.0)
+		_check("h48: the profile carries the group's chests and its asks",
+			   card != null and (card.ctx.get("members", []) as Array).size() == 2
+			   and (card.ctx.get("asks", []) as Array).size() == 1)
+	rail._tab = "questions"
+	rail._dirty = true
+	for i in 2:
+		await process_frame
+	_check("h48: the questions tab draws the shape row with APPROVE BOTH",
+		   _rail_row(rail, "ss -tlnp sport = :<n>", "shape_approve").size.x > 0.0)
+	sv.free()
 	sections += 1
 
 
@@ -2051,4 +2211,201 @@ func _test_h43_map_hit() -> void:
 	_check("h43 3d: district tower fallback", WorldModel.district_addr(districts, {}, buildings, "h10-44-0-7:neighbor") == "10.44.0.7")
 	_check("h43 3d: own district has no address", WorldModel.district_addr(districts, hosts, buildings, "kernel:core") == "")
 	_check("h43 3d: unknown district", WorldModel.district_addr(districts, hosts, buildings, "nope") == "")
+	sections += 1
+
+
+func _test_h49_device_card() -> void:
+	# H49 item 2: the address card shows the server's device guess. Real
+	# snapshot shape - data["addresses"][ip] is a rec carrying a "device"
+	# dict ({guess, confidence, clues}) straight out of addrs.identify().
+	var rec := {
+		"first_seen": 1000.0, "last_seen": 2000.0,
+		"sources": {"sweep": 1000.0},
+		"ports": {"9100": {"open": true}},
+		"vendor": "Raspberry Pi Foundation",
+		"device": {"guess": "printer", "confidence": "medium",
+				"clues": ["port 9100 -> printer",
+					"vendor Raspberry Pi Foundation -> single-board computer"]},
+	}
+	var dl := AddressCard.device_lines(rec)
+	_check("h49 card: device head line", dl.size() == 3 and dl[0] == "printer, medium")
+	_check("h49 card: device clue lines", dl.size() == 3 and str(dl[1]).contains("port 9100"))
+	_check("h49 card: no lines without a guess",
+			AddressCard.device_lines({"device": {"guess": "", "confidence": "", "clues": []}}) == [])
+	_check("h49 card: no lines without a device",
+			AddressCard.device_lines({}) == [] and AddressCard.device_lines({"device": "nope"}) == [])
+	_check("h49 card: device is a known key", not AddressCard.extra_keys(rec).has("device"))
+	# the card opens and lays out with a device-bearing rec (real shape)
+	var card := AddressCard.new()
+	card.show_address("192.0.2.7", rec, {"label": "printer"})
+	_check("h49 card: opens with a device",
+			card.visible and card.ip == "192.0.2.7" and (card.rec as Dictionary).has("device"))
+	card.free()
+	sections += 1
+
+
+func _test_h47_art_family() -> void:
+	# H47 item 2: district style picks the art family (the server grows the
+	# tiers; the client picks the look per root).
+	_check("h47: filesystem -> high-rise towers", BlueprintMap.art_family("filesystem", "hut") == "highrise")
+	_check("h47: containers -> apartment complex", BlueprintMap.art_family("containers", "office") == "apartment")
+	_check("h47: users start as houses", BlueprintMap.art_family("users", "hut") == "house")
+	_check("h47: users grow into mansions", BlueprintMap.art_family("users", "office") == "mansion")
+	_check("h47: services/network -> offices",
+		BlueprintMap.art_family("services", "hut") == "office" and BlueprintMap.art_family("network", "house") == "office")
+	_check("h47: neighbors/kernel -> city blocks",
+		BlueprintMap.art_family("neighbor", "house") == "city" and BlueprintMap.art_family("kernel", "hut") == "city")
+	sections += 1
+
+
+func _test_h47_blocks() -> void:
+	# H47 item 3: the block helpers mirror the server's ONE tier table
+	# (layout.GROWTH_TIERS: hut cap 1, house cap 4, office cap 16,
+	# skyscraper cap 64; at most 3 of a tier before the next rolls up).
+	_check("h47: tier for 1..3 is hut", BlueprintMap.block_tier_for(1) == "hut" and BlueprintMap.block_tier_for(3) == "hut")
+	_check("h47: tier for 4..12 is house", BlueprintMap.block_tier_for(4) == "house" and BlueprintMap.block_tier_for(12) == "house")
+	_check("h47: tier for 13..48 is office", BlueprintMap.block_tier_for(13) == "office" and BlueprintMap.block_tier_for(48) == "office")
+	_check("h47: tier for 49+ is skyscraper", BlueprintMap.block_tier_for(49) == "skyscraper" and BlueprintMap.block_tier_for(300) == "skyscraper")
+	_check("h47: 12 members -> three 4-floor houses", BlueprintMap.block_structures(12) == [4, 4, 4])
+	_check("h47: 300 members -> five 60-floor skyscrapers", BlueprintMap.block_structures(300) == [60, 60, 60, 60, 60])
+	var sum_ok := true
+	for n in [1, 5, 13, 49, 100, 300]:
+		var s: Array = BlueprintMap.block_structures(n)
+		var t := 0
+		for v in s:
+			t += int(v)
+		if t != n:
+			sum_ok = false
+	_check("h47: structures always sum to n", sum_ok)
+	_check("h47: hover label", BlueprintMap.block_label("office", "/etc", 23, 3) == "OFFICE  /etc  23 floors  (3 threats)")
+	_check("h47: hover label without threats", BlueprintMap.block_label("hut", "root", 1, 0) == "HUT  root  1 floors")
+	_check("h47: height grows with floors",
+		BlueprintMap.tier_height("hut", 1) < BlueprintMap.tier_height("house", 4)
+		and BlueprintMap.tier_height("house", 4) < BlueprintMap.tier_height("office", 16)
+		and BlueprintMap.tier_height("office", 16) < BlueprintMap.tier_height("skyscraper", 64)
+		and BlueprintMap.tier_height("skyscraper", 49) < BlueprintMap.tier_height("skyscraper", 64))
+	_check("h47: the plate shrinks to the block bounds",
+		BlueprintMap.blocks_bounds([{"x": 2.0, "y": 3.0, "w": 1, "h": 1}, {"x": 6.0, "y": 1.0, "w": 1, "h": 1}])
+		== Rect2(2.0, 1.0, 5.0, 3.0))
+	# H43 lesson: the REAL snapshot shape - GET /api/world sends hosts and
+	# districts as LISTS; the block list rides inside each district.
+	var snap := {
+		"version": 1, "seq": 1, "now": 1.0,
+		"hosts": [{"id": "self", "label": "this machine", "kind": "self"}],
+		"districts": [
+			{"id": "self:filesystem", "host": "self", "kind": "filesystem", "label": "FILESYSTEM",
+			 "rect": {"x": -18, "y": -9, "w": 9, "h": 7}, "shape": "plate", "state": "mapped",
+			 "buildings": [{"id": "self:fs:f1", "kind": "file", "label": "/etc/hosts", "x": -17.0, "y": -8.0,
+				"w": 1, "h": 1, "z": 1, "state": "built", "chests": []}],
+			 "blocks": [{"id": "blk:self:filesystem:srv:0", "district": "self:filesystem", "parent": "/srv",
+				"tier": "office", "floors": 23, "members": ["self:fs:f1"], "x": -17.0, "y": -8.0, "w": 1, "h": 1}]},
+		],
+		"links": [], "agents": [], "chests": [],
+	}
+	var wm := WorldModel.from_dict(snap)
+	_check("h47: snapshot parses with districts as a list", wm != null and wm.districts.has("self:filesystem"))
+	var d: Dictionary = wm.districts["self:filesystem"]
+	_check("h47: blocks ride the district in the real shape", WorldModel._arr(d, "blocks").size() == 1)
+	sections += 1
+
+
+## H47 item 4: every segment of a polyline is 0, 45 or 90 degrees.
+func _octi_ok(pts: Array) -> bool:
+	for i in range(pts.size() - 1):
+		var a: Dictionary = pts[i]
+		var b: Dictionary = pts[i + 1]
+		var dx := absf(float(b["x"]) - float(a["x"]))
+		var dy := absf(float(b["y"]) - float(a["y"]))
+		if dx < 0.001 or dy < 0.001 or absf(dx - dy) < 0.001:
+			continue
+		return false
+	return pts.size() >= 2
+
+
+func _test_h47_transit() -> void:
+	# H47 item 4: links draw with the REAL snapshot shape - these points are
+	# verbatim what server layout.link_points() produced for a self-host
+	# world (octilinear routes through the core and gateway hubs).
+	var l_self_fs: Array = [{"x": 0.0, "y": -4.0}, {"x": 0.0, "y": -6.0}, {"x": -0.5, "y": -5.5}, {"x": -9.0, "y": -5.5}]
+	var l_self_net: Array = [{"x": 0.0, "y": -4.0}, {"x": 0.0, "y": -6.0}, {"x": 2.0, "y": -8.0}, {"x": 2.0, "y": -9.0}]
+	var l_nb: Array = [{"x": 8.0, "y": -13.0}, {"x": 10.0, "y": -13.0}, {"x": 11.0, "y": -14.0}, {"x": 21.0, "y": -14.0}]
+	_check("h47: self-link points are octilinear (0/45/90)", _octi_ok(l_self_fs) and _octi_ok(l_self_net))
+	_check("h47: neighbor-link points are octilinear (0/45/90)", _octi_ok(l_nb))
+	_check("h47: self links share the core trunk (same station + hub)",
+		l_self_fs[0] == l_self_net[0] and l_self_fs[1] == l_self_net[1])
+	_check("h47: neighbor links hang off the gateway hub",
+		l_nb[0] == {"x": 8.0, "y": -13.0} and l_nb[1] == {"x": 10.0, "y": -13.0})
+	# the real snapshot link shape rides the model and parses into points
+	var snap := {
+		"version": 1, "seq": 1, "now": 1.0,
+		"hosts": [{"id": "self", "label": "this machine", "kind": "self"}],
+		"districts": [], "agents": [], "chests": [],
+		"links": [
+			{"id": "l:self:filesystem", "from": "self:kernel", "to": "self:filesystem", "kind": "conduit",
+			 "state": "active", "points": l_self_fs},
+			{"id": "l:h-192-0-2-5:neighbor", "from": "self:network", "to": "h-192-0-2-5:neighbor", "kind": "wire",
+			 "state": "active", "points": l_nb},
+		],
+	}
+	var wm := WorldModel.from_dict(snap)
+	_check("h47: links ride the real snapshot (list of links)", wm != null and wm.link_list().size() == 2)
+	var bm := BlueprintMap.new()
+	var lp: Array = bm._link_pts(wm.link_list()[0] as Dictionary)
+	_check("h47: _link_pts parses the real points", lp.size() == 4 and (lp[0] as Vector2) == Vector2(0.0, -4.0))
+	bm.free()
+	sections += 1
+
+
+func _test_h47_draw() -> void:
+	# H47 item 3 (H38 lesson): blocks must actually RENDER - a real
+	# BlueprintMap with the real snapshot shape produces block hits at CITY
+	# zoom, hides the individual buildings, and a focused block shows its
+	# members; DETAIL zoom draws the buildings again.
+	var snap := {
+		"version": 1, "seq": 1, "now": 1000.0,
+		"hosts": [{"id": "self", "label": "this machine", "kind": "self"}],
+		"districts": [
+			{"id": "self:kernel", "host": "self", "kind": "kernel", "label": "KERNEL", "sub": "",
+			 "rect": {"x": -4, "y": -4, "w": 8, "h": 8}, "shape": "ring", "state": "mapped",
+			 "buildings": [], "blocks": [], "chests": [], "unknowns": []},
+			{"id": "self:filesystem", "host": "self", "kind": "filesystem", "label": "FILESYSTEM", "sub": "",
+			 "rect": {"x": -18, "y": -9, "w": 9, "h": 7}, "shape": "plate", "state": "mapped",
+			 "buildings": [
+				 {"id": "self:fs:f1", "kind": "file", "label": "/etc/hosts", "x": -17.0, "y": -8.0, "w": 1, "h": 1,
+				  "z": 1, "born": 900.0, "state": "threat", "chests": []},
+				 {"id": "self:fs:f2", "kind": "file", "label": "/etc/shadow", "x": -15.0, "y": -8.0, "w": 1, "h": 1,
+				  "z": 1, "born": 901.0, "state": "built", "chests": []},
+				 {"id": "self:fs:f3", "kind": "file", "label": "/var/log/auth", "x": -13.0, "y": -8.0, "w": 1, "h": 1,
+				  "z": 1, "born": 902.0, "state": "built", "chests": []}],
+			 "blocks": [
+				 {"id": "blk:self:filesystem:etc:0", "district": "self:filesystem", "parent": "/etc", "tier": "house",
+				  "floors": 2, "members": ["self:fs:f1", "self:fs:f2"], "x": -17.0, "y": -8.0, "w": 1, "h": 1},
+				 {"id": "blk:self:filesystem:var:0", "district": "self:filesystem", "parent": "/var", "tier": "hut",
+				  "floors": 1, "members": ["self:fs:f3"], "x": -15.0, "y": -8.0, "w": 1, "h": 1}],
+			 "chests": [], "unknowns": []},
+		],
+		"links": [{"id": "l:self:filesystem", "from": "self:kernel", "to": "self:filesystem", "kind": "conduit",
+				   "state": "active",
+				   "points": [{"x": 0.0, "y": -4.0}, {"x": 0.0, "y": -6.0}, {"x": -0.5, "y": -5.5}, {"x": -9.0, "y": -5.5}]}],
+		"agents": [], "chests": [],
+	}
+	var wm := WorldModel.from_dict(snap)
+	var map := BlueprintMap.new()
+	root.add_child(map)
+	map.set_model(wm, {})
+	map.zoom = 0.5  # CITY side of the slider
+	map._draw_static()
+	_check("h47: CITY zoom draws the blocks (not blank)", map._block_hits.size() == 2)
+	_check("h47: block index carries the threat count for the hover label",
+		int((map._block_index.get("blk:self:filesystem:etc:0", {}) as Dictionary).get("threats", 0)) == 1)
+	_check("h47: CITY zoom hides the individual buildings", map._building_hits.is_empty())
+	map._focus_block = "blk:self:filesystem:etc:0"
+	map._draw_static()
+	_check("h47: a focused block shows its members as buildings", map._building_hits.size() == 2)
+	map._focus_block = ""
+	map.zoom = 1.5  # DETAIL side
+	map._draw_static()
+	_check("h47: DETAIL zoom draws the individual buildings", map._building_hits.size() == 3)
+	root.remove_child(map)
+	map.free()
 	sections += 1

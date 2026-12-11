@@ -738,10 +738,17 @@ class ProposalLifecycle(unittest.TestCase):
         p, _ = r.submit(["getcap", "/usr/bin/ping"])
         r.ag.tick()
         r.ag.props.decide(p["id"], "always")
-        r.ag.tick()
-        p2, _ = r.submit(["getcap", "/usr/bin/ping"])
-        r.ag.tick()
-        self.assertEqual(r.ag.props.get(p2["id"])["decision"]["by"], "policy")
+        r.ag.tick()  # the approved run happens
+        self.assertEqual(r.ag.props.get(p["id"])["status"], "done")
+        self.assertIn(["getcap", "/usr/bin/ping"], r.w.s["agentic"]["always"])  # still remembered
+        # H48 item 2 changed this contract: the same exact command inside the refresh
+        # window is refused ("already ran as ...; use its output") instead of raising a
+        # new question - at every tier, always-approved included. After the window it
+        # re-runs in place on the old card (see test_h48.RetestSkipIfNoChange).
+        p2, why = r.submit(["getcap", "/usr/bin/ping"])
+        self.assertIsNone(p2)
+        self.assertIn("already ran as", why)
+        self.assertIn(p["id"], why)
 
     def test_deny(self):
         r = Rig(replies=[APPROVE])

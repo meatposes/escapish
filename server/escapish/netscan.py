@@ -12,6 +12,7 @@ SUBNET JAIL - every address touched must be inside an allowed subnet. Default
 """
 import ipaddress
 import socket
+import struct
 import concurrent.futures as cf
 
 SWEEP_PORTS = [22, 80, 443, 445]
@@ -76,6 +77,19 @@ def sweep_targets(nets, data):
     return out
 
 
+def docker_jail_nets(container_ips):
+    """H49 item 3: a /32 network per container IP Docker reported. Adding these
+    - and never the bridge network itself - puts the reported IPs in the jail so
+    they get scanned individually while the bridge range is never swept. Pure."""
+    out = []
+    for ip in (container_ips or {}):
+        try:
+            out.append(ipaddress.ip_network(str(ip) + "/32"))
+        except ValueError:
+            continue
+    return out
+
+
 def tcp_probe(ip, port, banner=False, timeout=CONNECT_TIMEOUT):
     """-> (open: bool, banner: str)."""
     try:
@@ -129,3 +143,95 @@ def reverse_name(ip):
         return socket.gethostbyaddr(ip)[0].split(".")[0][:24]
     except OSError:
         return ""
+
+
+# --------------------------------------------------------------- H49 item 2
+# NetBIOS NODE STATUS (RFC 1002 4.2.17/4.2.18): one cheap read-only clue.
+# A single unicast UDP/137 datagram, no connection, no payload beyond the
+# query - the same "plain connect, nothing more" rule as the rest of this
+# module. Jail-checked exactly like scan_host: refused outside the allowed
+# subnets. The wire format is built from the RFC; the response parser scans
+# for first-level-encoded names so a variable-length RR_NAME echo cannot
+# desynchronise it.
+NBSTAT_PORT = 137
+NBSTAT_QTYPE = 0x0021   # NBSTAT (RFC 1002 4.2.1.2)
+NBSTAT_QCLASS = 0x0001  # IN
+
+
+def nb_encode_name(name):
+    """RFC 1002 first-level encoding: each of the 16 name chars becomes two
+    bytes, high nibble then low nibble, each offset by 0x41 ('A'). Verified
+    against the RFC's own "FRED" example (F->EG R->FC E->EF D->EE)."""
+    name = (name or "").upper()[:16].ljust(16)
+    out = bytearray()
+    for ch in name.encode("ascii", "replace"):
+        out.append(0x41 + ((ch >> 4) & 0x0F))
+        out.append(0x41 + (ch & 0x0F))
+    return bytes(out)
+
+
+def nb_decode_name(raw):
+    """Inverse of nb_encode_name over a 32-byte encoded name. Bytes outside
+    the 0x41-0x50 encoded range decode to a space (defensive)."""
+    if not raw or len(raw) < 32:
+        return ""
+    out = bytearray()
+    for i in range(0, 32, 2):
+        hi, lo = raw[i] - 0x41, raw[i + 1] - 0x41
+        if 0 <= hi <= 0x0F and 0 <= lo <= 0x0F:
+            out.append(((hi << 4) | lo) & 0x7F)
+        else:
+            out.append(0x20)
+    return out.decode("ascii", "replace").strip()
+
+
+def build_nbstat_request(trn_id=0, name=""):
+    """RFC 1002 NODE STATUS REQUEST: 12-byte name-service header (QDCOUNT=1),
+    the encoded question name, then NBSTAT/IN. Unicast: the B broadcast bit in
+    NM_FLAGS is 0. Pure - no socket. trn_id is echoed back by the responder."""
+    trn_id = int(trn_id) & 0xFFFF
+    # header: TRN_ID(2) flags(2)=unicast query QDCOUNT(2)=1 ANCOUNT NSCOUNT ARCOUNT=0
+    hdr = struct.pack("!HHHHHH", trn_id, 0x0000, 1, 0, 0, 0)
+    qname = nb_encode_name(name) + b"\x00"  # 32 encoded bytes + root terminator
+    return hdr + qname + struct.pack("!HH", NBSTAT_QTYPE, NBSTAT_QCLASS)
+
+
+def parse_nbstat(data):
+    """NODE STATUS RESPONSE -> {"names": [str, ...]}. Scans the datagram for
+    first-level-encoded names (runs of bytes in the 0x41-0x50 encoded range),
+    so the variable-length RR_NAME echo and the trailing STATISTICS block are
+    tolerated. All-space names (the echo of a blank query) decode to "" and
+    are dropped. Defensive: never raises, returns {"names": []} on junk."""
+    if not data or len(data) < 34:
+        return {"names": []}
+    names, seen = [], set()
+    i, n = 0, len(data)
+    while i + 32 <= n:
+        chunk = data[i:i + 32]
+        if all(0x41 <= b <= 0x50 for b in chunk):
+            nm = nb_decode_name(chunk)
+            if nm and nm not in seen:
+                seen.add(nm)
+                names.append(nm)
+            i += 32
+            continue
+        i += 2
+    return {"names": names[:12]}
+
+
+def nbstat_query(ip, nets, timeout=CONNECT_TIMEOUT):
+    """Unicast NetBIOS node-status query to ip:137. Refuses outside the jail
+    (like scan_host). -> {"names": [...]} ; {} on any error or when refused.
+    Read-only: one sendto, one recvfrom, no connection, no broadcast."""
+    if not in_jail(ip, nets):
+        return {"refused": "outside allowed subnets"}
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.settimeout(timeout)
+    try:
+        sock.sendto(build_nbstat_request(), (ip, NBSTAT_PORT))  # unicast, B=0
+        data, _addr = sock.recvfrom(2048)
+    except OSError:
+        return {}
+    finally:
+        sock.close()
+    return parse_nbstat(data)

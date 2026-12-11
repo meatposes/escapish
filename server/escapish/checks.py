@@ -15,9 +15,46 @@ Severity "info" findings are good news / context - still loot.
 SEV_ORDER = ["info", "low", "medium", "high", "critical"]
 
 
-def F(key, severity, title, building, deps, evidence, explain, fix, cve=None):
-    return {"key": key, "severity": severity, "title": title, "building": building, "deps": deps,
-            "evidence": evidence, "explain": explain, "fix": fix, "cve": cve}
+def F(key, severity, title, building, deps, evidence, explain, fix, cve=None, group=""):
+    f = {"key": key, "severity": severity, "title": title, "building": building, "deps": deps,
+         "evidence": evidence, "explain": explain, "fix": fix, "cve": cve}
+    if group:
+        f["group"] = group  # H48 item 3: the same check across instances is one rail group
+    return f
+
+
+# H48 item 3: group keys. The same check across instances (every privileged container,
+# every exposed database port, every learned test on the same topic + target) is ONE
+# group on the rail: worst severity, one fix, expandable to members.
+CONTAINER_GROUPS = {
+    "ct-priv:": "container-privileged",
+    "ct-root:": "container-mounts-host-root",
+    "ct-sock:": "container-docker-socket",
+    "sock-world": "container-docker-socket",
+    "ct-hostnet:": "container-host-network",
+    "ct-caps:": "container-dangerous-caps",
+}
+SERVICE_GROUPS = {"db-exposed:": "service-exposed:database", "risky-port:": "service-exposed:risky-service"}
+# H48 item 3/4: the host's own configuration checks group too - the "host" profile
+# (container / service / file-folder / host) needs a reachable entry.
+HOST_GROUPS = {"ssh-": "host-ssh", "no-firewall": "host-firewall", "firewall-on": "host-firewall"}
+
+
+def group_of(key):
+    """The group key of a finding/chest key, or "" when the chest stands alone
+    (H48 item 3). Learned keys are grouped in check_learned: the topic and the target
+    live on the test record, not in the key."""
+    k = str(key or "")
+    for pre, g in CONTAINER_GROUPS.items():
+        if k.startswith(pre):
+            return g
+    for pre, g in SERVICE_GROUPS.items():
+        if k.startswith(pre):
+            return g
+    for pre, g in HOST_GROUPS.items():
+        if k.startswith(pre):
+            return g
+    return ""
 
 
 # ------------------------------------------------------------------ network
@@ -48,13 +85,15 @@ def check_ports(d):
                          "Your %s database is reachable from the network, not just this machine. "
                          "Databases are a top target; weak or default credentials mean the data is gone." % DB_PORTS[port],
                          "Bind it to 127.0.0.1 in its config (or the container's port mapping, e.g. "
-                         "`-p 127.0.0.1:%d:%d`), or firewall the port." % (port, port)))
+                         "`-p 127.0.0.1:%d:%d`), or firewall the port." % (port, port),
+                         group="service-exposed:database"))
         elif port in RISKY_PORTS:
             name, sev = RISKY_PORTS[port]
             out.append(F("risky-port:%d" % port, sev, "%s is exposed on port %d" % (name, port), bid, ["listen"],
                          "LISTEN %s:%d" % ("/".join(p["binds"]), port),
                          "%s is a frequently attacked service. Exposing it to the network invites brute force and exploits." % name,
-                         "Disable it if unused, bind it to localhost, or restrict it with a firewall."))
+                         "Disable it if unused, bind it to localhost, or restrict it with a firewall.",
+                         group="service-exposed:risky-service"))
     n = len(exposed)
     if n >= 10:
         out.append(F("many-exposed", "medium", "%d services listen on all interfaces" % n, _uplink(d), ["listen"],
@@ -80,16 +119,19 @@ def check_sshd(d):
         out.append(F("ssh-password", "high", "SSH accepts password logins", bid, ["sshd", "listen"],
                      "PasswordAuthentication %s" % pa,
                      "Anyone who can reach port 22 can try to guess passwords. Bots do this all day.",
-                     "Set `PasswordAuthentication no` in /etc/ssh/sshd_config (keys only), then `sudo systemctl reload ssh`."))
+                     "Set `PasswordAuthentication no` in /etc/ssh/sshd_config (keys only), then `sudo systemctl reload ssh`.",
+                     group="host-ssh"))
     prl = cfg.get("permitrootlogin", "prohibit-password (default)")
     if prl.lower() == "yes":
         out.append(F("ssh-root", "high", "SSH allows direct root login", bid, ["sshd"], "PermitRootLogin yes",
                      "Root is the one account every attacker knows exists.",
-                     "Set `PermitRootLogin no` and log in as a normal user, then sudo."))
+                     "Set `PermitRootLogin no` and log in as a normal user, then sudo.",
+                     group="host-ssh"))
     if listening and not out:
         out.append(F("ssh-ok", "info", "SSH is key-only", bid, ["sshd", "listen"],
                      "PasswordAuthentication %s, PermitRootLogin %s" % (pa, prl),
-                     "Good: password guessing won't work against SSH.", "Nothing to do."))
+                     "Good: password guessing won't work against SSH.", "Nothing to do.",
+                     group="host-ssh"))
     return out
 
 
@@ -104,11 +146,13 @@ def check_firewall(d):
     if units & {"ufw", "firewalld", "nftables"}:
         return [F("firewall-on", "info", "A host firewall service is running", "self:svc:" + sorted(units & {"ufw", "firewalld", "nftables"})[0],
                   ["services"], "running: " + ", ".join(sorted(units & {"ufw", "firewalld", "nftables"})),
-                  "A firewall unit is active. (Rules themselves need root to read.)", "Review its rules occasionally.")]
+                  "A firewall unit is active. (Rules themselves need root to read.)", "Review its rules occasionally.",
+                  group="host-firewall")]
     return [F("no-firewall", "medium", "No host firewall service is running", _uplink(d), ["services", "listen"],
               "no ufw / firewalld / nftables unit among %d running services" % len(svcs),
               "Without a firewall, every listening port is reachable by whatever can route to you.",
-              "`sudo ufw default deny incoming && sudo ufw allow ssh && sudo ufw enable` (Ubuntu).")]
+              "`sudo ufw default deny incoming && sudo ufw allow ssh && sudo ufw enable` (Ubuntu).",
+              group="host-firewall")]
 
 
 # ------------------------------------------------------------------ kernel / OS
@@ -271,7 +315,8 @@ def check_containers(d):
         out.append(F("sock-world", "critical", "The Docker socket is world-accessible", "self:ct:sock", ["docker_sock"],
                      "%s %s:%s /var/run/docker.sock" % (sock["mode"], sock["owner"], sock["group"]),
                      "Any local user or process can control Docker - i.e. become root.",
-                     "`sudo chmod 660 /var/run/docker.sock` and fix whatever changed it."))
+                     "`sudo chmod 660 /var/run/docker.sock` and fix whatever changed it.",
+                     group="container-docker-socket"))
     cfg = d.get("container_cfg") or {}
     for name, c in sorted(cfg.items()):
         bid = "self:ct:" + name
@@ -279,26 +324,31 @@ def check_containers(d):
             out.append(F("ct-sock:" + name, "critical", "Container '%s' controls Docker" % name, bid, ["docker_inspect"],
                          "/var/run/docker.sock is mounted into %s" % name,
                          "Whoever takes over this container controls Docker, and therefore the whole host.",
-                         "Remove the docker.sock mount, or put a read-only socket proxy in between."))
+                         "Remove the docker.sock mount, or put a read-only socket proxy in between.",
+                         group="container-docker-socket"))
         if c["privileged"]:
             out.append(F("ct-priv:" + name, "critical", "Container '%s' runs privileged" % name, bid, ["docker_inspect"],
                          "HostConfig.Privileged = true",
                          "A privileged container has nearly every host capability: escaping it is trivial.",
-                         "Drop --privileged; grant only the specific --cap-add / --device it needs."))
+                         "Drop --privileged; grant only the specific --cap-add / --device it needs.",
+                         group="container-privileged"))
         if c["host_root"]:
             out.append(F("ct-root:" + name, "critical", "Container '%s' mounts the host's /" % name, bid, ["docker_inspect"],
                          "bind mount / -> container", "The container can read and write the entire host filesystem.",
-                         "Mount only the directories it needs, read-only where possible."))
+                         "Mount only the directories it needs, read-only where possible.",
+                         group="container-mounts-host-root"))
         if c["net"] == "host" and not (c["sock"] or c["privileged"]):
             out.append(F("ct-hostnet:" + name, "low", "Container '%s' shares the host network" % name, bid, ["docker_inspect"],
                          "NetworkMode = host",
                          "It can bind any host port and see all host traffic; its ports skip Docker's isolation.",
-                         "Use a bridge network and publish only the ports it needs."))
+                         "Use a bridge network and publish only the ports it needs.",
+                         group="container-host-network"))
         if c["cap_add"] and any(x in ("SYS_ADMIN", "ALL", "NET_ADMIN", "SYS_PTRACE", "DAC_READ_SEARCH") for x in c["cap_add"]):
             out.append(F("ct-caps:" + name, "high", "Container '%s' holds dangerous capabilities" % name, bid,
                          ["docker_inspect"], "CapAdd = " + ", ".join(c["cap_add"]),
                          "Capabilities like SYS_ADMIN are a well-known container escape path.",
-                         "Remove the capability unless it is strictly required."))
+                         "Remove the capability unless it is strictly required.",
+                         group="container-dangerous-caps"))
     return out
 
 
@@ -752,6 +802,7 @@ def check_outside_in(d):
 
 def check_learned(d):
     """Learned tests (server/escapish/learned.py) whose rule fired on the last run."""
+    from .explorer import topic_of  # H48 item 3: the learned group key is topic + target
     out = []
     res = d.get("learned_results") or {}
     retired = set(d.get("retired_learned") or ())  # H44 item 5: rulebook-retired tests stop producing chests
@@ -764,8 +815,11 @@ def check_learned(d):
         what = t.get("recipe") or " ".join(t.get("argv") or [])
         ev = r.get("excerpt") or "/%s/ %s in `%s`" % (t["rule"]["pattern"][:60], "matched" if t["rule"]["when"] == "match"
                                                        else "not found", what[:80])
+        # H48 item 3: the same learned topic on the same target is ONE group on the rail.
+        grp = "learned-topic:%s:%s" % (topic_of(t), str(what))
         out.append(F("learned:" + tid, t["severity"], t["title"], "self:" + t["district"], ["learned:" + tid],
-                     ev, t["explain"] + " (Learned test by %s.)" % t.get("by_name", t.get("by", "the crew")), t["fix"]))
+                     ev, t["explain"] + " (Learned test by %s.)" % t.get("by_name", t.get("by", "the crew")), t["fix"],
+                     group=grp))
     return out
 
 

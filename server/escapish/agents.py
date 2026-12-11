@@ -380,9 +380,19 @@ class Agent(threading.Thread):
         if not self.cfg.get("neighbors", True) or "arp" not in self.w.s["runs"] or "routes" not in self.w.s["runs"]:
             return False
         nets = netscan.allowed_subnets(data, self.cfg.get("subnets"))
+        # H49 item 3: container IPs Docker reports enter the jail BY NAME (a /32
+        # each) so they are scanned individually; the bridge network itself is
+        # never added, so the bridge range is never swept.
+        container_ips = data.get("container_ips") or {}
+        nets = nets + netscan.docker_jail_nets(container_ips)
         if not nets:
             return False
+        # H49 item 3: each reported IP becomes an address with source
+        # "docker network <name>", tied to its container + published ports.
+        self.w.docker_addresses(container_ips)
         cands = netscan.passive_candidates(data, nets)
+        for ip, info in sorted(container_ips.items()):
+            cands.setdefault(ip, "docker network %s" % (info.get("network") or "?"))
         for ip in sorted(cands):
             self.w.address_seen(ip, cands[ip])  # H43 item 2: every source, not just the first
         for ip, why in sorted(cands.items()):
@@ -557,15 +567,39 @@ class Agent(threading.Thread):
         self._sleep(self.pace.think)
         self.w.neighbor_scanned(ip, res, self.spec["id"])
         # H43 item 2: fold the same scan into data["addresses"][ip] (no double knock)
-        self.w.address_profiled(ip, addrs.profile(ip, self.w.data(), nets, scan=res))
+        # H49 item 2: opt the profile into the NetBIOS node-status clue (jail-checked).
+        prof = addrs.profile(ip, self.w.data(), nets, scan=res,
+                             hooks={"netbios": lambda a: netscan.nbstat_query(a, nets)})
+        rec = self.w.address_profiled(ip, prof)
+        self._label_device(ip, nb, did, rec)
         self.w.set_agent(self.spec["id"], state="idle", bubble=None)
         return True
+
+    def _label_device(self, ip, nb, did, rec):
+        """H49 item 2: when the profile identified what this address is, put the
+        guess on the host label (map + host list) so the crew calls it by what it
+        is. Only when we have a guess AND no better name (rDNS/label) yet, so a
+        real hostname is never overwritten by a class guess."""
+        dev = (rec or {}).get("device") or {}
+        guess = str(dev.get("guess") or "")
+        if not guess:
+            return
+        with self.w.lock:
+            nbs = self.w.s["data"]["neighbors"].get(ip) or {}
+            cur = str(nbs.get("label") or "")
+            if cur and cur != ip:
+                return  # a real name (rDNS/label) wins over the class guess
+            self.w.s["data"]["neighbors"][ip]["label"] = guess
+            self.w.s["hosts"][nb["host_id"]]["label"] = guess
+            self.w.s["districts"][did]["label"] = "%s %s" % (guess.upper(), ip)
 
     def _reprofile(self, ip, nets):
         """H43 item 2: slow-schedule / new-source re-profile of data["addresses"][ip]."""
         self.w.set_agent(self.spec["id"], state="probing", bubble="profile " + ip,
                          thought="Re-profiling %s - new sighting or stale profile." % ip)
-        self.w.address_profiled(ip, addrs.profile(ip, self.w.data(), nets))
+        # H49 item 2: re-collect with the NetBIOS clue too (jail-checked, opt-in).
+        self.w.address_profiled(ip, addrs.profile(ip, self.w.data(), nets,
+                                                  hooks={"netbios": lambda a: netscan.nbstat_query(a, nets)}))
         self._sleep(self.pace.probe)
         self.w.set_agent(self.spec["id"], state="idle", bubble=None)
         return True

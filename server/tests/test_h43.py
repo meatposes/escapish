@@ -122,7 +122,10 @@ class SanitizeTests(unittest.TestCase):
 
 class OuiTests(unittest.TestCase):
     def test_known_prefixes(self):
-        self.assertEqual(addrs.vendor_of("B8:27:EB:12:34:56"), "Raspberry Pi")
+        # H49 item 1: the FULL IEEE table now wins - b8:27:eb is registered as
+        # "Raspberry Pi Foundation" (the old subset said "Raspberry Pi").
+        # 52:54:00 (QEMU) is not in the IEEE registry, so the subset answers.
+        self.assertEqual(addrs.vendor_of("B8:27:EB:12:34:56"), "Raspberry Pi Foundation")
         self.assertEqual(addrs.vendor_of("52-54-00-aa-bb-cc"), "QEMU/KVM")
         self.assertEqual(addrs.vendor_of("00:0C:29:01:02:03"), "VMware")
 
@@ -192,7 +195,7 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(out["tls"]["443"]["cn"], "r.lan")
         self.assertEqual(out["rdns"], "router.lan")
         self.assertEqual(out["mac"], "b8:27:eb:11:22:33")
-        self.assertEqual(out["vendor"], "Raspberry Pi")
+        self.assertEqual(out["vendor"], "Raspberry Pi Foundation")  # H49 item 1: full IEEE table
         self.assertIn(("http", 80), calls)
         self.assertNotIn(("http", 443), calls)  # 443 is not a plaintext-http port
         self.assertIn(("tls", 443), calls)
@@ -509,7 +512,7 @@ class BackfillTests(unittest.TestCase):
         world.backfill_addresses(st, 1000.0)
         rec = st["data"]["addresses"]["10.44.0.7"]
         self.assertEqual(rec["mac"], "b8:27:eb:11:22:33")
-        self.assertEqual(rec["vendor"], "Raspberry Pi")
+        self.assertEqual(rec["vendor"], "Raspberry Pi Foundation")  # H49 item 1: full IEEE table
 
     def test_idempotent_and_existing_records_untouched(self):
         st = self._state()

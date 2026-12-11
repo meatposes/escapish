@@ -23,6 +23,7 @@ var _brain_rect := Rect2()
 var _switch_rect := Rect2()
 var _tab := "chests"  # crew | chests | questions | games | log
 var _chest_filter := "mine"  # mine | allies | all
+var _chest_groups_open := {}  # H48 item 3: group key -> expanded (members shown under the row)
 
 signal question_selected(proposal_id: String)
 signal proposal_selected(proposal_id: String)
@@ -263,9 +264,15 @@ func _rail_signature() -> String:
 	var ms := -1 if model == null else model.seq()
 	var mi := 0 if model == null else int(model.get_instance_id())
 	var cs := "none" if _client == null else str(_client.connection_state)
-	return "%d|%d|%d|%s|%s|%d|%d|%d|%s|%s|%d|%s|%s" % [
+	# H48 item 3: the expanded chest groups are part of what _draw depends on -
+	# without them in the signature a toggle never re-records the cached layer.
+	var og := ""
+	for k in _chest_groups_open.keys():
+		if bool(_chest_groups_open[k]):
+			og += str(k) + ","
+	return "%d|%d|%d|%s|%s|%d|%d|%d|%s|%s|%d|%s|%s|%s" % [
 		ms, mi, feed.size(), _hover, server_label, int(size.x), int(size.y),
-		_selected.hash(), _tab, _chest_filter, _scroll, cs, str(visible)]
+		_selected.hash(), _tab, _chest_filter, _scroll, cs, str(visible), og]
 
 
 func _draw_content() -> void:
@@ -603,15 +610,204 @@ func _tab_chests(body: Rect2) -> void:
 	if list.is_empty():
 		g.text(lb.position + Vector2(0, 16), "NO CHESTS HERE YET" if _chest_filter != "allies" else "NO ALLY CHESTS - PAIR A NEARBY GAME", 11, Palette.TEXT_DIM)
 		return
-	var rng := _scroll_list(lb, list.size(), 38.0)
+	# H48 item 3: one row per GROUP (the same check across instances); the row expands to members.
+	var rows := _chest_group_rows(list)
+	var rng := _scroll_list(lb, rows.size(), 38.0)
 	var yy := lb.position.y
 	for i in range(int(rng[0]), int(rng[1])):
-		var c: Dictionary = list[i]
+		var row: Dictionary = rows[i]
 		var r := Rect2(x - 6, yy, body.size.x + 12, 34)
-		_draw_chest_row(r, c)
-		_rows.append({"rect": r, "id": str(c.get("id", "")), "kind": "chest"})
+		if str(row["kind"]) == "group":
+			_draw_chest_group_row(r, row)
+			_rows.append({"rect": r, "id": str(row["group"]), "kind": "chest_group"})
+		else:
+			var c: Dictionary = row["chest"]
+			_draw_chest_row(r, c)
+			_rows.append({"rect": r, "id": str(c.get("id", "")), "kind": "chest"})
 		yy += 38
-	_more(lb, list.size(), int(rng[1]))
+	_more(lb, rows.size(), int(rng[1]))
+
+
+const GROUP_LABELS := {
+	"container-privileged": "CONTAINERS THAT RUN PRIVILEGED",
+	"container-mounts-host-root": "CONTAINERS THAT MOUNT THE HOST ROOT",
+	"container-docker-socket": "CONTAINERS THAT CONTROL DOCKER",
+	"container-host-network": "CONTAINERS ON THE HOST NETWORK",
+	"container-dangerous-caps": "CONTAINERS WITH DANGEROUS CAPABILITIES",
+	"service-exposed:database": "DATABASES EXPOSED ON EVERY INTERFACE",
+	"service-exposed:risky-service": "RISKY SERVICES EXPOSED",
+	"host-ssh": "SSH ON THIS HOST",
+	"host-firewall": "HOST FIREWALL",
+}
+const SEV_RANK := {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
+
+
+static func nstr(v: Variant) -> String:
+	"""JSON null -> "" (str(null) is "<null>", which grouped every ungrouped chest as one)."""
+	return "" if v == null else str(v)
+
+
+static func group_label(grp: String, keeper_title: String) -> String:
+	if GROUP_LABELS.has(grp):
+		return GROUP_LABELS[grp]
+	if grp.begins_with("learned-topic:"):
+		return keeper_title.to_upper() if keeper_title != "" else grp
+	return grp.replace(":", " ").replace("_", " ").to_upper()
+
+
+func _chest_group_rows(list: Array) -> Array:
+	"""H48 item 3: the chest list as rail rows - grouped chests get ONE row at the first
+	member's position (members follow when the group is expanded), stand-alones their row."""
+	var out: Array = []
+	var seen := {}
+	for v in list:
+		var c: Dictionary = v
+		var grp := nstr(c.get("group"))
+		if grp == "":
+			out.append({"kind": "chest", "chest": c})
+			continue
+		if seen.has(grp):
+			continue
+		var members: Array = []
+		for w in list:
+			var d: Dictionary = w
+			if nstr(d.get("group")) == grp:
+				members.append(d)
+		seen[grp] = members
+		out.append({"kind": "group", "group": grp, "members": members})
+		if bool(_chest_groups_open.get(grp, false)):
+			for m in members:
+				out.append({"kind": "chest", "chest": m})
+	return out
+
+
+func _draw_chest_group_row(r: Rect2, row: Dictionary) -> void:
+	"""H48 item 3: 'Containers that run privileged (2)' - worst severity, one fix, expands."""
+	var grp := str(row["group"])
+	var members: Array = row["members"]
+	var worst := "info"
+	var worst_i := -1
+	var fix := ""
+	var keeper_title := ""
+	for v in members:
+		var m: Dictionary = v
+		var sev := str(m.get("severity", "info"))
+		var i: int = int(SEV_RANK.get(sev, 0))
+		if i > worst_i:
+			worst_i = i
+			worst = sev
+			fix = str(m.get("fix", ""))
+			keeper_title = str(m.get("title", ""))
+	var col := Palette.sev_color(worst)
+	var open := bool(_chest_groups_open.get(grp, false))
+	var hov := r.has_point(_hover)
+	_sv_layer.draw_rect(r, Palette.with_alpha(col, 0.14 if hov else 0.06))
+	_sv_layer.draw_rect(Rect2(r.position, Vector2(3, r.size.y)), col)
+	var label := group_label(grp, keeper_title) + " (%d)" % members.size()
+	g.text(r.position + Vector2(12, 14), _fit(label, r.size.x - 100, 12), 12, col)
+	g.text(r.position + Vector2(12, 29), _fit("FIX: " + fix, r.size.x - 100, 10), 10, Palette.TEXT_DIM)
+	_chip(Vector2(r.end.x - 76, r.position.y + 4), worst.to_upper(), col, true)
+	g.text(Vector2(r.end.x - 22, r.position.y + 30), "[-]" if open else "[+]", 10, Palette.TEXT_DIM)
+	# H48 item 4: the group's PROFILE button - registered BEFORE the group row itself
+	# (the caller appends it after this call) so it wins the hit test; the row toggles
+	# the expansion.
+	var pbr := Rect2(r.end.x - 92, r.position.y + 18, 60, 14)
+	var phov := pbr.has_point(_hover)
+	_sv_layer.draw_rect(pbr, Palette.with_alpha(Palette.CYAN, 0.25 if phov else 0.08))
+	_sv_layer.draw_rect(pbr, Palette.CYAN, false, 1.0)
+	g.text(pbr.position + Vector2((60.0 - g.text_w("PROFILE", 9)) * 0.5, 10), "PROFILE", 9,
+		   Palette.WHITE if phov else Palette.CYAN)
+	_rows.append({"rect": pbr, "id": grp, "kind": "profile_btn"})
+
+
+var _profile_card: ProfileCard = null  # H48 item 4: hosted inside the rail's own CanvasLayer
+
+
+func _open_profile(grp: String) -> void:
+	"""H48 item 4: a group opens the profile for its type. blueprint_main.gd is outside
+	this brief's file list, so the card is hosted inside the rail's own CanvasLayer
+	(the H28c pattern) and sized from the viewport on open."""
+	if model == null:
+		return
+	var kind := ProfileCard.kind_for_group(grp)
+	var members: Array = []
+	for v in model.chests_filtered("all"):
+		var c: Dictionary = v
+		if nstr(c.get("group")) == grp:
+			members.append(c)
+	var asks: Array = []
+	for v in model.questions():
+		var q: Dictionary = v
+		if _ask_matches(q, kind, grp):
+			asks.append(q)
+	var last := 0.0
+	for m in members:
+		var mm: Dictionary = m
+		last = maxf(last, float(mm.get("found_at", 0.0)))
+	var keeper := ""
+	if not members.is_empty():
+		keeper = str((members[0] as Dictionary).get("title", ""))
+	if _profile_card == null or not is_instance_valid(_profile_card):
+		var parent := get_parent()
+		if parent == null:
+			return
+		_profile_card = ProfileCard.new()
+		_profile_card.name = "ProfileCard"
+		parent.add_child(_profile_card)
+		_profile_card.chest_clicked.connect(func(cid: String) -> void: chest_selected.emit(cid))
+		_profile_card.question_clicked.connect(func(pid: String) -> void: question_selected.emit(pid))
+		_profile_card.closed.connect(func() -> void: _profile_card.visible = false)
+	var vs := size
+	if get_viewport() != null:
+		vs = get_viewport().get_visible_rect().size
+	_profile_card.position = Vector2.ZERO
+	_profile_card.size = vs
+	var ctx := {"facts": _profile_facts(kind, grp, members), "members": members, "asks": asks, "last": last}
+	_profile_card.show_profile(kind, grp, group_label(grp, keeper), ctx)
+
+
+func _profile_facts(kind: String, grp: String, members: Array) -> Array:
+	var facts: Array = []
+	facts.append("%d chest%s in this group" % [members.size(), "" if members.size() == 1 else "s"])
+	var worst := "info"
+	var worst_i := -1
+	for v in members:
+		var m: Dictionary = v
+		var sev := str(m.get("severity", "info"))
+		var i: int = int(SEV_RANK.get(sev, 0))
+		if i > worst_i:
+			worst_i = i
+			worst = sev
+	facts.append("worst severity: " + worst.to_upper())
+	if kind == "host" and model != null:
+		for hv in model.host_list():
+			var h: Dictionary = hv
+			if str(h.get("id", "")) == "self":
+				facts.append("os: %s  kernel: %s" % [str(h.get("os", "?")), str(h.get("kernel", "?"))])
+				var addr := str(h.get("addr", ""))
+				if addr != "":
+					facts.append("addr: " + addr)
+				break
+	if kind == "service":
+		facts.append("read by: listening-port scans (ss)")
+	if kind == "container":
+		facts.append("read by: docker inspect / container configs")
+	return facts
+
+
+func _ask_matches(q: Dictionary, kind: String, grp: String) -> bool:
+	"""Which open asks belong to this profile - a heuristic over the argv text:
+	the read the group's checks use."""
+	var text := _argv_text(q.get("argv", []))
+	if kind == "container":
+		return text.contains("docker") or text.contains("podman") or text.contains("inspect") or text.contains("ctr")
+	if kind == "service":
+		return text.contains("ss") or text.contains("netstat") or text.contains("listen")
+	if kind == "host":
+		return text.contains("ssh") or text.contains("firewall") or text.contains("ufw") or text.contains("sysctl")
+	# learned-topic groups: learned-topic:<read>/<district>:<target> - match the read
+	var read := grp.get_slice("learned-topic:", 1).get_slice("/", 0)
+	return read != "" and text.contains(read)
 
 
 func _tab_addresses(body: Rect2) -> void:
@@ -720,23 +916,137 @@ func _tab_questions(body: Rect2) -> void:
 		g.text(Vector2(x + 54, body.position.y + 36), "REF HOUND RULES ON PROPOSALS", 10, Palette.TEXT_DIM)
 		g.text(Vector2(x + 54, body.position.y + 50), "AND ONLY ASKS WHEN IT NEEDS YOU", 10, Palette.TEXT_DIM)
 		return
-	var rng := _scroll_list(body, qs.size(), 62.0)
+	# H48 item 3: asks group by command SHAPE - "ss -tlnp sport = :<n> x2 - approve both"
+	var rows := _question_rows(qs)
+	var rng := _scroll_list(body, rows.size(), 62.0)
 	var y := body.position.y
 	for i in range(int(rng[0]), int(rng[1])):
-		var q: Dictionary = qs[i]
+		var row: Dictionary = rows[i]
 		var r := Rect2(x - 6, y, body.size.x + 12, 58)
-		var hov := r.has_point(_hover)
-		_sv_layer.draw_rect(r, Palette.with_alpha(Palette.AMBER, 0.12 if hov else 0.05))
-		_sv_layer.draw_rect(Rect2(r.position, Vector2(3, r.size.y)), Palette.AMBER)
-		_portrait(_persona_of(str(q.get("by", ""))), r.position + Vector2(10, 6), 22.0)
-		var tier := str(q.get("tier", ""))
-		var chip := _chip(Vector2(r.end.x - 8 - g.text_w(_tier_text(tier), 10) - 8, r.position.y + 6), _tier_text(tier), Palette.AMBER if tier == "T3" else Palette.TEAL, tier == "T3")
-		g.text(r.position + Vector2(40, 18), _fit(str(q.get("title", "")), chip.position.x - r.position.x - 46, 13), 13, Palette.WHITE)
-		g.text(r.position + Vector2(40, 36), _fit("$ " + _argv_text(q.get("argv", [])), r.size.x - 50, 11), 11, Palette.CYAN_BRIGHT)
-		g.text(r.position + Vector2(40, 51), "TAP TO DECIDE: RUN ONCE / ALWAYS / DENY", 9, Palette.TEXT_DIM)
-		_rows.append({"rect": r, "id": str(q.get("id", "")), "kind": "question"})
+		if str(row["kind"]) == "shape":
+			_draw_question_shape_row(r, row)
+		else:
+			var q: Dictionary = row["q"]
+			_draw_question_row(r, q)
 		y += 62
-	_more(body, qs.size(), int(rng[1]))
+	_more(body, rows.size(), int(rng[1]))
+
+
+func _question_rows(qs: Array) -> Array:
+	"""H48 item 3: questions as rail rows - the same command shape collapses into ONE row
+	with an approve-the-group button; a shape with a single ask keeps its own row."""
+	var out: Array = []
+	var order: Array = []
+	var by_shape := {}
+	for v in qs:
+		var q: Dictionary = v
+		var sh := shape_text(q.get("argv", []))
+		var key := sh if sh != "" else "prop:" + str(q.get("id", ""))
+		if not by_shape.has(key):
+			by_shape[key] = []
+			order.append(key)
+		(by_shape[key] as Array).append(q)
+	for key in order:
+		var members: Array = by_shape[key]
+		var sh := shape_text(members[0].get("argv", []))
+		if members.size() > 1 and sh != "":
+			out.append({"kind": "shape", "shape": sh, "members": members})
+		else:
+			for q in members:
+				out.append({"kind": "question", "q": q})
+	return out
+
+
+func _draw_question_row(r: Rect2, q: Dictionary) -> void:
+	var hov := r.has_point(_hover)
+	_sv_layer.draw_rect(r, Palette.with_alpha(Palette.AMBER, 0.12 if hov else 0.05))
+	_sv_layer.draw_rect(Rect2(r.position, Vector2(3, r.size.y)), Palette.AMBER)
+	_portrait(_persona_of(str(q.get("by", ""))), r.position + Vector2(10, 6), 22.0)
+	var tier := str(q.get("tier", ""))
+	var chip := _chip(Vector2(r.end.x - 8 - g.text_w(_tier_text(tier), 10) - 8, r.position.y + 6), _tier_text(tier), Palette.AMBER if tier == "T3" else Palette.TEAL, tier == "T3")
+	g.text(r.position + Vector2(40, 18), _fit(str(q.get("title", "")), chip.position.x - r.position.x - 46, 13), 13, Palette.WHITE)
+	g.text(r.position + Vector2(40, 36), _fit("$ " + _argv_text(q.get("argv", [])), r.size.x - 50, 11), 11, Palette.CYAN_BRIGHT)
+	g.text(r.position + Vector2(40, 51), "TAP TO DECIDE: RUN ONCE / ALWAYS / DENY", 9, Palette.TEXT_DIM)
+	_rows.append({"rect": r, "id": str(q.get("id", "")), "kind": "question"})
+
+
+func _draw_question_shape_row(r: Rect2, row: Dictionary) -> void:
+	var members: Array = row["members"]
+	var shape := str(row["shape"])
+	var q0: Dictionary = members[0]
+	var hov := r.has_point(_hover)
+	_sv_layer.draw_rect(r, Palette.with_alpha(Palette.AMBER, 0.14 if hov else 0.06))
+	_sv_layer.draw_rect(Rect2(r.position, Vector2(3, r.size.y)), Palette.AMBER)
+	_portrait(_persona_of(str(q0.get("by", ""))), r.position + Vector2(10, 6), 22.0)
+	var tier := str(q0.get("tier", ""))
+	_chip(Vector2(r.end.x - 8 - g.text_w(_tier_text(tier), 10) - 8, r.position.y + 6), _tier_text(tier), Palette.AMBER if tier == "T3" else Palette.TEAL, tier == "T3")
+	g.text(r.position + Vector2(40, 18), _fit("$ " + shape + "  x%d" % members.size(), r.size.x - 130, 13), 13, Palette.CYAN_BRIGHT)
+	g.text(r.position + Vector2(40, 36), _fit("%d ASKS OF THE SAME KIND" % members.size(), r.size.x - 150, 9), 9, Palette.TEXT_DIM)
+	g.text(r.position + Vector2(40, 51), "TAP THE ROW FOR THE FIRST CARD", 9, Palette.TEXT_DIM)
+	# the button is registered BEFORE the full row so it wins the hit test
+	var bw := g.text_w("APPROVE BOTH", 11) + 16
+	var br := Rect2(r.end.x - 12 - bw, r.position.y + 32, bw, 20)
+	var bhov := br.has_point(_hover)
+	_sv_layer.draw_rect(br, Palette.with_alpha(Palette.TEAL, 0.25 if bhov else 0.10))
+	_sv_layer.draw_rect(br, Palette.TEAL, false, 1.0)
+	g.text(br.position + Vector2((bw - g.text_w("APPROVE BOTH", 11)) * 0.5, 14), "APPROVE BOTH", 11, Palette.WHITE if bhov else Palette.TEAL)
+	_rows.append({"rect": br, "id": shape, "kind": "shape_approve"})
+	_rows.append({"rect": r, "id": str(q0.get("id", "")), "kind": "question"})
+
+
+static func shape_text(v: Variant) -> String:
+	"""H48 item 3: "the same kind" on the rail - mirrors the server's shape(argv):
+	numbers/ports/pids -> <n>, paths -> their parent folder."""
+	if typeof(v) != TYPE_ARRAY:
+		return ""
+	var arr: Array = v
+	if arr.is_empty():
+		return ""
+	var parts: Array = [str(arr[0])]
+	var flags: Array = []
+	var args: Array = []
+	var toks: Array = []
+	for i in range(1, arr.size()):  # "sport = :8082" as ONE argv is the same as split words
+		for w in str(arr[i]).split(" ", false):
+			toks.append(w)
+	for tok in toks:
+		var t := str(tok)
+		if t.begins_with("-") and t.length() > 1:
+			flags.append(t)
+		else:
+			args.append(shape_arg(t))
+	flags.sort()
+	parts.append_array(flags)
+	parts.append_array(args)
+	return " ".join(parts)
+
+
+static func shape_arg(t: String) -> String:
+	var core := t.substr(1) if t.begins_with(":") else t
+	if core != "" and core.is_valid_int():
+		return ":<n>" if t.begins_with(":") else "<n>"
+	if t.begins_with("/") or t.begins_with("./") or t.begins_with("../") or t.begins_with("~") or t.find("/") >= 0:
+		var i := t.rfind("/")
+		if i < 0:
+			return "<path>"
+		var p := t.rstrip("/").substr(0, t.rstrip("/").rfind("/"))
+		return p if p != "" else t  # a top-level path (/home) is its own kind, as on the server
+	return t
+
+
+func _approve_shape_group(shape: String) -> void:
+	"""H48 item 3: approving the group approves the shape - every decide records it
+	server-side (Proposals.decide). T3 members stay individual: they always ask."""
+	if _client == null or not is_instance_valid(_client):
+		_client = get_tree().root.find_child("WorldClient", true, false) as WorldClient
+	if _client == null or model == null:
+		return
+	for v in model.questions():
+		var q: Dictionary = v
+		if str(q.get("tier", "")) == "T3":
+			continue
+		if shape_text(q.get("argv", [])) == shape:
+			_client.decide(str(q.get("id", "")), "once")
 
 
 static func _tier_text(tier: String) -> String:
@@ -1230,6 +1540,14 @@ func _gui_input(event: InputEvent) -> void:
 						_dirty = true  # H40 (c)
 					elif row["kind"] == "question":
 						question_selected.emit(str(row["id"]))
+					elif row["kind"] == "chest_group":  # H48 item 3: expand/collapse the group
+						var grp := str(row["id"])
+						_chest_groups_open[grp] = not bool(_chest_groups_open.get(grp, false))
+						_dirty = true  # H40 (c)
+					elif row["kind"] == "shape_approve":  # H48 item 3: approve the group = approve the shape
+						_approve_shape_group(str(row["id"]))
+					elif row["kind"] == "profile_btn":  # H48 item 4: the group's per-type profile
+						_open_profile(str(row["id"]))
 					elif row["kind"] == "proposal":
 						proposal_selected.emit(str(row["id"]))
 					elif row["kind"] == "btn":

@@ -24,6 +24,7 @@ var _plate: Control = null
 var _sprites: Array = []
 var _busy := ""
 var _err := ""
+var _client: WorldClient = null  # H48 item 1: resolved lazily for the shape-forget call
 var locked := false  # this screen isn't admin: decisions show a lock + hint
 
 
@@ -174,6 +175,11 @@ func _ops(width: float) -> Array:
 	if typeof(dec) == TYPE_DICTIONARY:
 		_section(ops, "DECISION")
 		_para(ops, "%s by %s" % [str((dec as Dictionary).get("choice", "")).to_upper(), str((dec as Dictionary).get("by", ""))], width, 13, Palette.TEXT)
+	var sk := ("" if prop.get("shape_key") == null else str(prop.get("shape_key")))
+	if sk != "" and sk != "<null>":
+		# H48 item 1: approved once = approved for that kind of command.
+		_section(ops, "APPROVED SHAPE")
+		_para(ops, "The same kind of command is approved automatically from now on. FORGET SHAPE cancels that.", width, 13, Palette.AMBER)
 	var res: Variant = prop.get("result", null)
 	if typeof(res) == TYPE_DICTIONARY:
 		var rd: Dictionary = res
@@ -273,7 +279,13 @@ func _draw() -> void:
 			bx += bw + 10
 		if locked and _err == "":
 			g.text(Vector2(x, by - 8), "DECISIONS NEED THE ADMIN LINK - CLICK ONE TO SEE HOW", 11, Palette.AMBER)
-	button(Rect2(_panel.end.x - 24 - button_w("CLOSE", 13), by, button_w("CLOSE", 13), 36), "CLOSE", Palette.CYAN, "close", true, 13)
+		var sk := ("" if prop.get("shape_key") == null else str(prop.get("shape_key")))
+		if sk != "" and sk != "<null>":
+			# H48 item 1: a small forget next to CLOSE - the shape lives in data["agentic"]["shapes"].
+			var fw := button_w("FORGET SHAPE", 12)
+			button(Rect2(_panel.end.x - 24.0 - button_w("CLOSE", 13) - 8.0 - fw, by, fw, 36),
+				   "FORGET SHAPE", Palette.AMBER, "forget_shape", _busy == "", 12)
+		button(Rect2(_panel.end.x - 24 - button_w("CLOSE", 13), by, button_w("CLOSE", 13), 36), "CLOSE", Palette.CYAN, "close", true, 13)
 
 
 func _draw_op(o: Array, at: Vector2, w: float) -> void:
@@ -361,7 +373,39 @@ func _on_button(id: String) -> void:
 			_busy = id
 			_err = ""
 			rerule_requested.emit(str(prop.get("id", "")))
+		"forget_shape":  # H48 item 1
+			_forget_shape()
 	queue_redraw()
+
+
+## H48 item 1: forget the approved shape this proposal earned - POST
+## /api/agentic/shapes/forget {"shape": key}. The WorldClient node is resolved
+## by name (the rail's H28c pattern): blueprint_main.gd is outside this
+## brief's file list, so the wiring stays inside the card.
+func _forget_shape() -> void:
+	var key := ("" if prop.get("shape_key") == null else str(prop.get("shape_key")))
+	if key == "" or key == "<null>":
+		return
+	if _client == null or not is_instance_valid(_client):
+		_client = get_tree().root.find_child("WorldClient", true, false) as WorldClient
+	if _client == null:
+		_err = "NO SERVER CONNECTION - TRY AGAIN"
+		queue_redraw()
+		return
+	_busy = "forget_shape"
+	_err = ""
+	queue_redraw()
+	var req := {"ok": true, "error": "", "method": "POST",
+				"url": "%s/api/agentic/shapes/forget" % str(_client.base_url),
+				"body": JSON.stringify({"shape": key})}
+	_client.call_api(req, func(ok: bool, d: Dictionary, _code: int) -> void:
+		_busy = ""
+		if ok:
+			prop["shape_key"] = ""
+			_client._get_world(false)
+		else:
+			_err = str(d.get("error", "forget failed")).to_upper()
+		queue_redraw())
 
 
 func _on_click_empty(pos: Vector2) -> void:

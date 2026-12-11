@@ -662,6 +662,24 @@ def _prescreen(argv, purpose, nets, nt, which, realpath, jail_validate, preblock
             return block("%r names a secret (keys, credentials, shadow, browser profiles, history, process env); "
                          "check its permissions with `ls -l` or `stat` instead of reading it" % s[:80])
 
+    # H49 item 4: `docker exec <container> <read-only cmd>` - the ONE exception
+    # the CONTAINERS deny makes. The inner command must pass the SAME host
+    # prescreen (recursively, so it is held to the identical read-only allowlist);
+    # the wrapper is ALWAYS T3 - your decision every time, one container per ask -
+    # never auto-approved and never "always". Any other docker form stays denied.
+    if tool_name(argv[0]) == "docker" and len(argv) >= 4 and argv[1] == "exec":
+        container, inner = argv[2], argv[3:]
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", container):
+            return shape("docker exec: bad container name %r" % container[:40])
+        ps_inner = _prescreen(inner, purpose, nets, nt, which, realpath, jail_validate, preblocks)
+        if not ps_inner["ok"]:
+            return block("docker exec: the inner command does not pass the prescreen: "
+                         + "; ".join(ps_inner["reasons"]))
+        return {"ok": True, "tier": "T3",
+                "reasons": ["docker exec into '%s' runs a prescreened read-only command inside it; "
+                            "you approve every time, one container at a time" % container],
+                "argv": list(argv)}
+
     tool = tool_name(argv[0])
     # 3. write/kill/exec flags - even in shapes the jail would allow (ss -K, ss -D FILE)
     for a in argv[1:]:

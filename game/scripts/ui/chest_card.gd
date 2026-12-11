@@ -331,6 +331,16 @@ func _render(o: Vector2, pw: float, do_draw: bool, scr := 0.0, band := Rect2(), 
 		draw_rect(Rect2(er.position, Vector2(3, er.size.y)), Palette.with_alpha(Palette.CYAN, 0.7))
 	draw_rich(ev_lines, Vector2(x + 12, y + 4), 13, Palette.CYAN_BRIGHT, Palette.CYAN_BRIGHT, 18.0, ev_vis)
 	y += eh + 8
+	# H48 item 3: near-duplicate learned chests folded into this one - their evidence shows here
+	var exv: Variant = chest.get("extra_evidence", null)
+	if typeof(exv) == TYPE_ARRAY and not (exv as Array).is_empty():
+		y = _section(x, y, cw, "ALSO FOUND (FOLDED IN)", do_draw and BlueprintOverlay.band_vis(band, y, 18.0))
+		for exrow in exv as Array:
+			var exd: Dictionary = exrow if typeof(exrow) == TYPE_DICTIONARY else {}
+			var exl := wrap_rich(str(exd.get("title", "")) + " - " + str(exd.get("evidence", "")), cw - 20, 12)
+			y = draw_rich(exl, Vector2(x + 8, y), 12, Palette.TEXT_DIM, Palette.AMBER, 16.0,
+						  do_draw and BlueprintOverlay.band_vis(band, y, exl.size() * 16.0))
+		y += 6
 	if _ask_state == "":
 		var xl := wrap_rich(str(chest.get("explain", "")), cw, 15)
 		y = _section(x, y, cw, "WHAT IT MEANS", do_draw and BlueprintOverlay.band_vis(band, y, 18.0))

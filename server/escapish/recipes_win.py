@@ -11,7 +11,7 @@ import json
 import re
 import time
 
-from .recipes import WELL_KNOWN, _bld, _human_kib, parse_docker_ps, parse_docker_inspect, _docker_inspect_argvs
+from .recipes import WELL_KNOWN, _bld, _human_kib, parse_docker_ps, parse_docker_network, parse_docker_inspect, _docker_inspect_argvs
 
 PS = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command"]
 
@@ -460,6 +460,9 @@ RECIPES = [
     R(id="docker_ps", role="svc", district="containers",
       argv=[["docker", "ps", "-a", "--no-trunc", "--format", "{{json .}}"]], parse=_no_docker,
       why="Mapping the container yard (if Docker is here).", every=900),
+    R(id="docker_network", role="svc", district="containers",
+      argv=[["docker", "network", "ls", "--format", "{{json .}}"]], parse=parse_docker_network,
+      why="Which bridges do the containers share? (docker.exe)", every=1800),
     R(id="docker_inspect", role="svc", district="containers", argv=_docker_inspect_argvs, parse=parse_docker_inspect,
       why="Privileged containers are escape hatches.", every=1800, requires="containers"),
     R(id="apt_history", role="patch", district="filesystem", argv=[ps("hotfix")], parse=parse_hotfix,

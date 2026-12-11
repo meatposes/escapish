@@ -41,6 +41,15 @@ jobs:
       - name: Fetch Godot 4.7.2
         run: ./escapish fetch-godot
 
+      - name: Refresh the MAC vendor list from IEEE (keeps the committed copy if IEEE is down)
+        run: |
+          if python3 tools/gen_oui.py --out /tmp/oui.tsv.gz \
+             && python3 -c "import gzip,sys; sys.exit(0 if sum(1 for _ in gzip.open('/tmp/oui.tsv.gz')) >= 40000 else 1)"; then
+            cp /tmp/oui.tsv.gz server/escapish/data/oui.tsv.gz
+          else
+            echo "IEEE fetch failed or partial; using the committed vendor list"
+          fi
+
       - name: Server and client tests
         run: ./escapish test
 

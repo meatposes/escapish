@@ -142,7 +142,9 @@ class Agentic:
     def _one_shot_passes(self):
         """H44 items 4+6: one-shot data passes over learned tests and findings, each guarded by a
         flag in data so it runs at most once per world. Marks only - never deletes - and reversible
-        (learned.unflag_good_state / learned.undupe). H46 item 6: the not_installed migration."""
+        (learned.unflag_good_state / learned.undupe). H46 item 6: the not_installed migration.
+        H48 item 2: duplicate open questions fold into one (proposals.uncollapse_duplicate_questions
+        reverses it)."""
         with self.w.lock:
             data = self.w.s["data"]
             if not data.get("good_state_pass"):
@@ -154,6 +156,9 @@ class Agentic:
                 self.w._dirty = True
             if not data.get("not_installed_pass"):  # H46 item 6
                 data["not_installed_pass"] = self._migrate_not_installed()
+                self.w._dirty = True
+            if not data.get("dup_questions_pass"):  # H48 item 2
+                data["dup_questions_pass"] = self.props.collapse_duplicate_questions()
                 self.w._dirty = True
 
     def _migrate_not_installed(self):
@@ -215,6 +220,8 @@ class Agentic:
             did.append("toolbox")
         if self.run_learned_due():
             did.append("learned")
+        if self.props.recheck_waiting():  # a kind you approved since: leave QUESTIONS, run
+            did.append("shape-approved")
         p = self.props.next_researching()
         if p is not None and self.referee.budget_left() > 0 and self.brain._budget():
             self.referee.take_budget()

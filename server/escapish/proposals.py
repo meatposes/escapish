@@ -11,8 +11,11 @@ the host with the jail's limits - T3 ONLY with a decision by you, and the
 argv is re-vetted (prescreen + subnet jail) right before every run.
 State lives in world.s["proposals"] (persisted with the world).
 """
+import hashlib
+import json
 import math
 import os
+import re
 import subprocess
 import time
 
@@ -22,8 +25,112 @@ OPTIONS = ["once", "always", "deny"]
 OPEN_STATES = ("prescreen", "researching", "awaiting_you", "approved", "running")
 EXPIRE_S = 24 * 3600
 HOST_TIMEOUT_S = 20
-KINDS = ("probe", "test", "cve_check", "hypothesis")
+KINDS = ("probe", "test", "cve_check", "hypothesis", "docker_exec")
 TIERS = ("T0", "T1", "T2", "T3")
+REFRESH_S = 6 * 3600  # H48 item 2: default re-test interval when the Rulebook has no overlay
+
+# ------------------------------------------------------- H48 item 1: command shapes
+# "Approved once means approved for that kind of command": the shape of an argv is what
+# "the same kind" means - same binary, same flags, args matching class for class. The
+# prescreen/jail still run on every proposal: the shape only replaces the ask-the-player
+# step.
+
+_NUM_RE = re.compile(r"^\d+$")
+
+
+def _shape_arg_out(a):
+    return list(a) if isinstance(a, list) else a
+
+
+def _shape_token(tok):
+    """One argv token -> its shape class: numbers/ports/pid lists -> "<n>" (a leading ':'
+    is kept so ':8080' reads as a port), paths -> their parent folder, anything else the
+    token itself (H48 item 1)."""
+    t = str(tok)
+    core = t[1:] if t.startswith(":") else t
+    if core and _NUM_RE.match(core):
+        return ":<n>" if t.startswith(":") else "<n>"
+    if t.startswith(("/", "./", "../", "~")) or "/" in t:
+        parent = os.path.dirname(t.rstrip("/")) or "/"
+        if parent in ("/", ".", "..", "~"):
+            # a top-level path (/home, /etc, /mnt/) is its own kind: approving `ls /home` must not
+            # approve `ls` of everything under / (Claude review of H48)
+            return t
+        return ["<dir>", parent]
+    return t
+
+
+def _split_ws(toks):
+    """A filter passed as ONE argv string ("sport = :8082", the real stored shape) is the same
+    command as the split form: classify its words one by one (Claude review of H48)."""
+    out = []
+    for tok in toks:
+        if isinstance(tok, str) and len(tok.split()) > 1:
+            out.extend(tok.split())
+        else:
+            out.append(tok)
+    return out
+
+
+def shape(argv):
+    """(binary, sorted flags, arg classes) of an argv, or None for an empty argv
+    (H48 item 1)."""
+    if not argv:
+        return None
+    flags, args = [], []
+    for tok in _split_ws(list(argv)[1:]):
+        t = str(tok)
+        if t.startswith("-") and len(t) > 1:
+            flags.append(t)
+        else:
+            args.append(_shape_token(t))
+    return (vetting.tool_name(str(argv[0])), tuple(sorted(flags)), tuple(args))
+
+
+def _shape_key(sh):
+    return json.dumps([sh[0], list(sh[1]), [_shape_arg_out(a) for a in sh[2]]])
+
+
+def _shape_parse(rec):
+    """A stored shape record -> the shape() tuple it was earned from."""
+    args = []
+    for a in rec.get("args") or ():
+        if isinstance(a, list):
+            args.append(tuple(a))
+        elif isinstance(a, str) and len(a.split()) > 1:  # stored before _split_ws: re-class its words
+            args.extend(_shape_token(w) for w in a.split())
+        else:
+            args.append(a)
+    return (str(rec.get("binary", "")), tuple(rec.get("flags") or ()), tuple(args))
+
+
+def _shape_matches(new, old):
+    """The new shape is "the same kind" as the approved old one: same binary, same flags,
+    args class-for-class - numbers match numbers, a path matches the approved parent
+    folder or a folder below it, literals match themselves (H48 item 1)."""
+    if new[0] != old[0] or list(new[1]) != list(old[1]) or len(new[2]) != len(old[2]):
+        return False
+    for a, b in zip(new[2], old[2]):
+        a_dir = isinstance(a, (list, tuple)) and len(a) == 2 and a[0] == "<dir>"
+        b_dir = isinstance(b, (list, tuple)) and len(b) == 2 and b[0] == "<dir>"
+        if a_dir or b_dir:
+            if not (a_dir and b_dir):
+                return False
+            p = str(a[1]).rstrip("/") or "/"
+            q = str(b[1]).rstrip("/") or "/"
+            if p != q and not p.startswith(q + "/"):
+                return False
+        elif _shape_arg_out(a) != _shape_arg_out(b):
+            return False
+    return True
+
+
+def _out_hash(res):
+    """H48 item 2: the output hash a re-run compares against (None when there is no result)."""
+    out = (res or {}).get("out")
+    if out is None:
+        return None
+    return hashlib.sha256(str(out).encode("utf-8", "replace")).hexdigest()[:16]
 
 
 def _rule_pattern(t):
@@ -86,6 +193,8 @@ class Proposals:
             ag.setdefault("always", [])
             ag.setdefault("prop_times", {})
             ag.setdefault("answered", 0)
+            ag.setdefault("shapes", {})
+        self._seed_shapes()  # H48 item 1: existing approvals seed the shape store (one-shot)
 
     def reconfigure(self, cfg):
         self.cfg = cfg
@@ -177,6 +286,13 @@ class Proposals:
         """-> (proposal dict, None) or (None, reason). Never runs anything above T1."""
         if kind not in KINDS:
             return None, "unknown kind"
+        if kind == "docker_exec":
+            # H49 item 4: one container per ask, and a real docker exec argv.
+            # The prescreen (vetting) is what makes it always-T3 + prescreened
+            # inner; this only rejects a malformed ask at the door.
+            if not (isinstance(argv, list) and len(argv) >= 4
+                    and argv[0] == "docker" and argv[1] == "exec"):
+                return None, "docker_exec needs [docker, exec, <container>, <read-only cmd>]"
         title = str(title or "")[:100] or (" ".join(argv or [])[:60] if argv else kind)
         purpose = str(purpose or "").strip()[:500]
         now = self.clock()
@@ -201,6 +317,8 @@ class Proposals:
             if ps.get("not_installed"):  # H46 item 4: a fact, never a block to lift
                 p["prescreen"]["not_installed"] = True
             p["run_argv"] = ps["argv"]
+            if kind == "docker_exec":  # H49 item 4: which container this ask is about
+                p["container"] = argv[2]
         else:
             p["prescreen"] = {"ok": True, "tier": "T0", "reasons": ["no command: research only"]}
         immediate = p["prescreen"]["ok"] and kind == "probe" and p["prescreen"]["tier"] == "T1"
@@ -209,6 +327,15 @@ class Proposals:
             if dup.get("status") == "learned":
                 return None, "already covered by %s" % dup["id"]
             return None, "already proposed as %s (%s)" % (dup["id"], dup["status"])
+        # H48 item 2: the exact command already ran - re-test without asking. Inside the
+        # refresh window the repeat is refused; once the window comes the OLD card re-runs
+        # in place (no new question, no new card, no event unless the output changed).
+        if kind in ("probe", "test") and p.get("argv") and p["prescreen"]["ok"] and not immediate:
+            prev = self._ran_same(p["argv"])
+            if prev is not None:
+                if now - (prev.get("last_checked") or prev["created"]) < self._refresh_every(prev):
+                    return None, "already ran as %s; use its output" % prev["id"]
+                return self._rerun(prev), None
         if kind == "cve_check":
             with self.w.lock:
                 open_cves = sum(1 for q in self.w.s["proposals"].values()
@@ -218,7 +345,7 @@ class Proposals:
         if immediate:  # the same character re-reading the same thing within the hour learns nothing new
             again = self._recent_run(by, p["argv"], now)
             if again:
-                return None, "%s already ran this within the hour (%s); use its output" % (
+                return None, "%s already ran as %s; use its output" % (
                     "you" if again["by"] == by else self._name(again["by"]), again["id"])
         if p["prescreen"]["ok"] and not immediate:
             why = self._budget(by)
@@ -263,17 +390,125 @@ class Proposals:
                     return q
         return None
 
+    # ------------------------------------------------- H48 item 2: re-test, skip if no change
+    def _ran_same(self, argv):
+        """The newest DONE probe/test proposal with this exact argv (H48 item 2)."""
+        best = None
+        with self.w.lock:
+            for q in self.w.s["proposals"].values():
+                if q.get("argv") == argv and q["kind"] in ("probe", "test") and q["status"] == "done":
+                    if best is None or q["created"] > best["created"]:
+                        best = q
+        return best
+
+    def _refresh_every(self, p):
+        """When a done command re-runs (H48 item 2): the Rulebook's refresh overlay for the
+        recipe behind it when it names one, else the 6 h default (bounded like rulebook.every)."""
+        from . import rulebook
+        rid = str(((p.get("test") or {}).get("recipe")) or p.get("recipe") or "")
+        if rid:
+            r = ((self.w.s.get("rulebook") or {}).get("rules") or {}).get("refresh") or {}
+            v = r.get(rid)
+            if isinstance(v, int):
+                return max(rulebook.REFRESH_MIN, min(rulebook.REFRESH_MAX, v))
+        return REFRESH_S
+
+    def _rerun(self, prev):
+        """H48 item 2: re-run a done command at its refresh time - in place on the OLD card.
+        Same output -> only last_checked/seen++ (no event, no card, no building, no chest);
+        changed output -> the old card updates and says so. The prescreen runs again like
+        every run; a run that would now be blocked or rise a tier goes back to you."""
+        pid = prev["id"]
+        now = self.clock()
+        with self.w.lock:
+            p = self.w.s["proposals"].get(pid)
+            if p is None or p["status"] != "done":
+                return None
+            res = self._run(p) if p.get("argv") else None
+        if res is None:
+            return self.get(pid)
+        if res.get("blocked"):
+            self._save(p, status="blocked", result=res, outcome="blocked by the prescreen at run time")
+            self._emit(p, "Re-run blocked: %s" % p["title"])
+            return self.get(pid)
+        if res.get("escalate"):
+            p["prescreen"]["tier"] = res["escalate"]
+            self._save(p, status="awaiting_you", result=None, decision=None)
+            self._emit(p, "Needs you: %s (now %s)" % (p["title"], res["escalate"]))
+            return self.get(pid)
+        h = _out_hash(res)
+        changed = p.get("out_hash") is not None and p.get("out_hash") != h
+        stored = dict(res)
+        stored.pop("out", None)
+        seen = int(p.get("seen", 0)) + 1
+        if changed:
+            self._save(p, result=stored or None, out_hash=h, last_checked=now, seen=seen,
+                       outcome="output changed on re-run (rc %s)" % res.get("rc"))
+            self._emit(p, "Re-ran %s: output CHANGED (rc %s)" % (p["title"], res.get("rc")))
+        else:
+            # unchanged: no new card, no event, no building, no chest - just the old card's clock
+            self._save(p, out_hash=h, last_checked=now, seen=seen)
+        return self.get(pid)
+
+    def collapse_duplicate_questions(self):
+        """H48 item 2: one-shot, reversible. The live world asked the same question up to
+        three times; the duplicate OPEN questions (same argv, probe or test) fold into the
+        oldest one still awaiting you. Marks only - never deleted; uncollapse() restores."""
+        now = self.clock()
+        marked = {}
+        with self.w.lock:
+            keepers = []
+            for p in sorted((q for q in self.w.s["proposals"].values() if q["status"] == "awaiting_you"),
+                            key=lambda q: (q["created"], q["id"])):
+                dup = None
+                for q in keepers:
+                    if p["kind"] == "test" and q["kind"] == "test" and _same_test(q, p):
+                        dup = q
+                        break
+                    if p.get("argv") and p["kind"] in ("probe", "test") and q.get("argv") == p.get("argv") \
+                            and q["kind"] in ("probe", "test"):
+                        dup = q
+                        break
+                if dup is not None:
+                    p["collapse_from"] = p["status"]
+                    p["dup_of"] = dup["id"]
+                    p["status"] = "collapsed"
+                    p["updated"] = now
+                    marked[p["id"]] = {"dup_of": dup["id"]}
+                else:
+                    keepers.append(p)
+        return {"t": now, "marked": marked}
+
+    def uncollapse_duplicate_questions(self):
+        """H48 item 2 reversal: every proposal the collapse pass marked goes back to its
+        old status. -> number restored."""
+        n = 0
+        with self.w.lock:
+            for p in self.w.s["proposals"].values():
+                if p["status"] == "collapsed" and p.get("dup_of"):
+                    p["status"] = p.pop("collapse_from", "awaiting_you")
+                    p.pop("dup_of", None)
+                    p["updated"] = self.clock()
+                    n += 1
+        return n
+
     def _duplicate(self, p):
         """An open proposal for the same thing (same argv / test / CVE+chest), by anyone."""
         with self.w.lock:
             for q in self.w.s["proposals"].values():
-                if q["status"] not in OPEN_STATES or q["kind"] != p["kind"]:
+                if q["status"] not in OPEN_STATES:
+                    continue
+                if q["kind"] != p["kind"]:
+                    # H48 item 2: the same argv open as a probe AND as a test is one question
+                    if p.get("argv") and q.get("argv") == p.get("argv") and p["kind"] in ("probe", "test") \
+                            and q["kind"] in ("probe", "test"):
+                        return q
                     continue
                 if p["kind"] == "test" and _same_test(q, p):
                     return q
                 if p["kind"] == "cve_check" and (q.get("cve"), q.get("chest") or q.get("pkg")) == (p.get("cve"), p.get("chest") or p.get("pkg")):
                     return q
-                if p["kind"] == "probe" and p.get("argv") and q.get("argv") == p.get("argv"):
+                if p.get("argv") and q.get("argv") == p.get("argv") and p["kind"] in ("probe", "test"):
                     return q
             if p["kind"] == "test":  # already in the learned catalog: nothing to ask
                 for tid, t in (self.w.s["data"].get("learned_tests") or {}).items():
@@ -314,6 +549,22 @@ class Proposals:
                 self._save(p, status="approved", decision={"by": "referee" if self.autonomy == "referee" else "policy",
                                                            "choice": "once", "t": self.clock(), "note": self._why_auto(p)})
                 self._emit(p, "Ref Hound APPROVES %s" % p["title"])
+            elif v in ("approve", "ask") and tier in ("T0", "T1", "T2"):
+                # H48 item 1: the same kind was approved before - skip the ask, never the vet.
+                hit = self._shape_auto(p, tier)
+                if hit is not None:
+                    ps = self.vet(p["argv"], p.get("purpose") or p["title"])
+                    if not ps["ok"] or TIERS.index(ps["tier"]) > TIERS.index(tier):
+                        hit = None  # the world changed under it: ask as usual
+                if hit is not None:
+                    p["shape_key"] = hit.get("key")
+                    self._save(p, status="approved",
+                               decision={"by": "shape", "choice": "once", "t": self.clock(),
+                                         "note": "same kind as %s you approved" % hit.get("prop")})
+                    self._emit(p, "Same kind as %s you approved: %s" % (hit.get("prop"), p["title"]))
+                else:
+                    self._save(p, status="awaiting_you")
+                    self._emit(p, "Needs you: %s (Ref Hound says %s)" % (p["title"], v.upper()))
             else:
                 self._save(p, status="awaiting_you")
                 self._emit(p, "Needs you: %s (Ref Hound says %s)" % (p["title"], v.upper()))
@@ -331,6 +582,125 @@ class Proposals:
         if p.get("argv") in self.w.s["agentic"]["always"]:
             return "you said ALWAYS for this exact command"
         return "autonomy=referee: the Referee approved a read-only %s" % p["prescreen"]["tier"]
+
+    # ------------------------------------------------- H48 item 1: approved command shapes
+    def _seed_shapes(self):
+        """Existing approvals seed data["agentic"]["shapes"] once (H48 item 1): every
+        "always" argv and every proposal you approved (once or always). Reversible - the
+        forget API deletes entries - and the flag stops a restart re-seeding what you
+        forgot."""
+        ag = self.w.s["agentic"]
+        if ag.get("shapes_seeded"):
+            return
+        now = self.clock()
+        for argv in list(ag.get("always") or []):
+            self._record_shape(argv, "T2", "you", "seed:always", now)
+        with self.w.lock:
+            for p in self.w.s["proposals"].values():
+                dec = p.get("decision") or {}
+                tier = (p.get("prescreen") or {}).get("tier")
+                if dec.get("by") == "you" and dec.get("choice") in ("once", "always") and p.get("argv") \
+                        and tier in ("T0", "T1", "T2") and not (p.get("referee") or {}).get("network"):
+                    self._record_shape(p["argv"], tier, "you", p["id"], now)
+        ag["shapes_seeded"] = True
+        self.w._dirty = True
+
+    def _record_shape(self, argv, tier, by, pid, now=None):
+        """Store the shape of an approved command with the prop id that earned it
+        (H48 item 1). T3 is never stored; the caller skips network-flagged rulings."""
+        if not argv or tier not in ("T0", "T1", "T2"):
+            return None
+        sh = shape(argv)
+        if not sh:
+            return None
+        key = _shape_key(sh)
+        with self.w.lock:
+            shapes = self.w.s["agentic"].setdefault("shapes", {})
+            if key not in shapes:
+                shapes[key] = {"prop": pid, "tier": tier, "by": by,
+                               "t": now if now is not None else self.clock(),
+                               "binary": sh[0], "flags": list(sh[1]),
+                               "args": [_shape_arg_out(a) for a in sh[2]]}
+                self.w._dirty = True
+        return key
+
+    def _shape_auto(self, p, tier):
+        """The ask-you step is skipped when the PLAYER approved this shape (once or always)
+        or the Referee approved that shape and it ran, at the same or a lower tier
+        (H48 item 1). Never T3, never network-flagged, never a sensitive file - the
+        prescreen runs again before the approval lands. -> the stored record or None."""
+        if self.autonomy == "off" or not p.get("argv") or tier == "T3":
+            return None
+        if (p.get("referee") or {}).get("network"):
+            return None
+        sh = shape(p["argv"])
+        if not sh:
+            return None
+        for tok in p["argv"][1:]:
+            if vetting.is_secret_path(str(tok)):
+                return None
+        rank = TIERS.index(tier)
+        with self.w.lock:
+            shapes = self.w.s["agentic"].get("shapes") or {}
+            recs = sorted(((k, r) for k, r in shapes.items() if isinstance(r, dict)),
+                          key=lambda kr: kr[1].get("t", 0))
+            for k, rec in recs:
+                if rec.get("tier") not in ("T0", "T1", "T2"):
+                    continue
+                if rank > TIERS.index(rec["tier"]):
+                    continue  # approved for a lower tier than this one: ask again
+                if _shape_matches(sh, _shape_parse(rec)):
+                    return dict(rec, key=k)
+        return None
+
+    def recheck_waiting(self):
+        """Open questions of a kind you have since approved leave QUESTIONS and run (Claude review
+        of H48: the shape rule only touched NEW rulings, so the old pile stayed). Same gates as
+        apply_ruling: T0-T2 only, never network, never a Referee reject, a fresh vet first.
+        -> number approved."""
+        n = 0
+        with self.w.lock:
+            waiting = [p for p in self.w.s["proposals"].values()
+                       if p["status"] == "awaiting_you" and p.get("argv") and p["kind"] in ("probe", "test")
+                       and not p.get("reapprove")]  # an expired learned test is re-approved by you on purpose
+        for p in waiting:
+            with self.w.lock:
+                if p["status"] != "awaiting_you":
+                    continue
+                tier = (p.get("prescreen") or {}).get("tier")
+                r = p.get("referee") or {}
+                if tier not in ("T0", "T1", "T2") or r.get("network") or r.get("verdict") not in ("approve", "ask"):
+                    continue
+                hit = self._shape_auto(p, tier)
+                if hit is None:
+                    continue
+                ps = self.vet(p["argv"], p.get("purpose") or p["title"])
+                if not ps["ok"] or TIERS.index(ps["tier"]) > TIERS.index(tier):
+                    continue
+                p["shape_key"] = hit.get("key")
+                self._save(p, status="approved",
+                           decision={"by": "shape", "choice": "once", "t": self.clock(),
+                                     "note": "same kind as %s you approved" % hit.get("prop")})
+                self._emit(p, "Same kind as %s you approved: %s" % (hit.get("prop"), p["title"]))
+                n += 1
+        return n
+
+    def forget_shape(self, prop=None, shape_key=None):
+        """H48 item 1: POST /api/agentic/shapes/forget - the player forgets an approved
+        shape, by the prop id that earned it or by its stored key. -> (http code, body)."""
+        if not prop and not shape_key:
+            return 400, {"error": "prop or shape is required"}
+        removed = 0
+        with self.w.lock:
+            shapes = self.w.s["agentic"].get("shapes") or {}
+            for k in list(shapes):
+                rec = shapes[k] if isinstance(shapes[k], dict) else {}
+                if (prop and rec.get("prop") == prop) or (shape_key and k == shape_key):
+                    del shapes[k]
+                    removed += 1
+            if removed:
+                self.w._dirty = True
+        return 200, {"ok": True, "removed": removed}
 
     LEGACY_FAIL = "The Referee couldn't produce a ruling ("
 
@@ -437,6 +807,12 @@ class Proposals:
                         self.w.s["agentic"]["always"].append(list(p["argv"]))
                 elif choice == "always" and p["prescreen"]["tier"] == "T3":
                     dec["note"] = ((note or "") + " (T3 always asks: treated as once)").strip()
+                # H48 item 1: approved once means approved for that KIND of command - store
+                # the shape so the next same-kind proposal skips the ask (never T3, never
+                # network-flagged).
+                tier = p["prescreen"]["tier"]
+                if p.get("argv") and tier in ("T0", "T1", "T2") and not (p.get("referee") or {}).get("network"):
+                    p["shape_key"] = self._record_shape(p["argv"], tier, "you", p["id"])
                 self._save(p, status="approved", decision=dec)
                 self._emit(p, "You approved (%s): %s" % (choice, p["title"]))
             self.on_event("answered", p)
@@ -548,12 +924,18 @@ class Proposals:
             self._emit(p, "Needs you: %s (now %s)" % (p["title"], res["escalate"]))
             return self.get(pid)
         stored = dict(res or {})
+        h = _out_hash(res)  # H48 item 2: a re-run compares against this hash
         stored.pop("out", None)
-        self._save(p, result=stored or None)
+        self._save(p, result=stored or None, **({"out_hash": h} if h is not None else {}))
         if p["kind"] == "cve_check":
             self._save(p, status="researching", phase="exposure")
             self.on_event("ran", p, res)
             return self.get(pid)
+        # H48 item 1: a Referee-approved command that ran earns its shape for the same kind.
+        dec = p.get("decision") or {}
+        if res and res.get("ok") and p.get("argv") and (p.get("referee") or {}).get("verdict") == "approve" \
+                and dec.get("by") in ("referee", "policy") and not (p.get("referee") or {}).get("network"):
+            self._record_shape(p["argv"], (p.get("prescreen") or {}).get("tier"), "referee", p["id"])
         self._save(p, status="done")
         self._emit(p, "Ran %s: rc %s%s" % (p["title"], res["rc"] if res else "-", " (sandboxed)" if res and
                                             res.get("sandboxed") else ""))
@@ -586,7 +968,8 @@ class Proposals:
     @staticmethod
     def public(p):
         out = {k: p.get(k) for k in ("id", "by", "kind", "title", "argv", "purpose", "test", "cve", "chest", "status",
-                                     "prescreen", "referee", "decision", "result", "outcome", "created", "updated")}
+                                     "prescreen", "referee", "decision", "result", "outcome", "created", "updated",
+                                     "shape_key", "seen", "last_checked")}
         if out["result"]:
             out["result"] = {k: v for k, v in out["result"].items() if k != "out"}
         return out

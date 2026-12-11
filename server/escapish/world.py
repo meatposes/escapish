@@ -7,6 +7,7 @@ Thread-safe (one RLock); agents mutate through apply()/set_agent().
 import copy
 import json
 import os
+import re
 import threading
 import time
 
@@ -18,6 +19,17 @@ MAX_EVENTS = 500
 SNAP_RING = 8  # H39: served snapshots kept for /api/world?since= deltas (WORLD_CONTRACT "World deltas")
 PREFIX_DISTRICT = {"k": "kernel", "u": "users", "fs": "filesystem", "net": "network", "svc": "services",
                    "ct": "containers", "sch": "schedule", "log": "logs"}
+
+
+def _title_overlap(a, b):
+    """H48 item 3: loose title similarity for folding learned chests - at least half the
+    words of the shorter title shared. 'webapp container privilege and mount check' folds
+    with 'container webapp inspect for privilege' (3 of 5 shared)."""
+    ta = {w for w in re.findall(r"[a-z0-9]+", str(a).lower())}
+    tb = {w for w in re.findall(r"[a-z0-9]+", str(b).lower())}
+    if not ta or not tb:
+        return False
+    return len(ta & tb) / min(len(ta), len(tb)) >= 0.5
 
 
 def fresh_state(now):
@@ -136,6 +148,7 @@ class World:
         if not self.s or self.s.get("version") != 1:
             self.s = fresh_state(clock())
         backfill_addresses(self.s, clock())  # H43 3b: seed address records for pre-profile worlds
+        addrs.relabel_vendors(self.s)  # H49 item 1: one-shot full-table vendor re-label (guarded, idempotent)
         self._dirty = False
         self._snap_ring = {}  # H39: seq -> deep-copied served snapshot, for /api/world?since= deltas
 
@@ -290,6 +303,31 @@ class World:
             self.s["seq"] += 1  # delta path (/api/world?since=) keys off seq
             return rec
 
+    def docker_addresses(self, container_ips):
+        """H49 item 3 (address fields only): each container IP Docker reports
+        becomes an address with source "docker network <name>", tied to its
+        container, and its published ports are seeded so they link to services.
+        -> number of addresses written. No network here; the per-IP /32 jail is
+        the agent's concern (netscan.docker_jail_nets)."""
+        if not isinstance(container_ips, dict):
+            return 0
+        n = 0
+        with self.lock:
+            now = self.clock()
+            for ip, info in container_ips.items():
+                if not isinstance(info, dict):
+                    continue
+                net = str(info.get("network") or "")
+                rec = self.address_seen(ip, "docker network %s" % (net or "?"))
+                rec["container"] = str(info.get("container") or "")
+                rec["docker_network"] = net
+                pt = rec.setdefault("ports", {})
+                for p in (info.get("ports") or []):
+                    if isinstance(p, int):
+                        pt.setdefault(str(p), {"first_seen": now, "last_seen": now})
+                n += 1
+        return n
+
     def address_profiled(self, ip, prof):
         """Merge one profiling run into data["addresses"][ip]; open ports are a union."""
         with self.lock:
@@ -395,7 +433,7 @@ class World:
                 c = None
             bld = f["building"] if f["building"] in s["buildings"] else self._fallback_building(f["building"])
             fields = {k: f[k] for k in ("severity", "title", "evidence", "explain", "fix", "cve", "deps",
-                                        "kev", "epss", "patch_now") if k in f}
+                                        "kev", "epss", "patch_now", "group") if k in f}
             if c is None:
                 s["chest_n"] += 1
                 cid = "chest-%04d" % s["chest_n"]
@@ -429,8 +467,35 @@ class World:
             c["resolved_at"] = now
             self.emit("verify", ("Verified fixed: %s" if was == "fix_pending" else "Resolved: %s") % c["title"],
                       None, c["id"])
+        self._fold_learned(now)  # H48 item 3: near-duplicate learned chests fold as extra evidence
         metrics.after_reconcile(s, before, now)
         quests.check(self)
+
+    def _fold_learned(self, now):
+        """H48 item 3: near-duplicate learned chests (same target + similar title) fold into
+        the oldest one of the group as extra evidence. Marks only - never deleted."""
+        from .explorer import _similar, _title_key
+        s = self.s
+        by_group = {}
+        for c in sorted(s["chests"].values(), key=lambda c: (c.get("found_at") or 0, c["id"])):
+            g = c.get("group") or ""
+            if not g.startswith("learned-topic:") or c.get("folded_into"):
+                continue
+            by_group.setdefault(g, []).append(c)
+        for members in by_group.values():
+            keeper = members[0]
+            for c in members[1:]:
+                if c.get("folded_into"):
+                    continue
+                kt, ct = keeper.get("title", ""), c.get("title", "")
+                if not (_similar(_title_key(kt), _title_key(ct)) or _title_overlap(kt, ct)):
+                    continue
+                c["folded_into"] = {"keeper": keeper["id"], "t": now}
+                extra = keeper.setdefault("extra_evidence", [])
+                row = {"title": c.get("title", ""), "evidence": c.get("evidence", ""), "from": c["id"]}
+                if row not in extra:
+                    extra.append(row)
+                self._dirty = True
 
     def _fallback_building(self, bid):
         parts = bid.split(":")
@@ -531,7 +596,7 @@ class World:
     def _public_chest(self, c):
         return {k: c.get(k) for k in ("id", "severity", "status", "title", "district", "building", "evidence",
                                       "explain", "fix", "cve", "found_at", "justification",
-                                      "kev", "epss", "patch_now")}
+                                      "kev", "epss", "patch_now", "group", "folded_into", "extra_evidence")}
 
     def _touch_client(self):
         now = self.clock()
@@ -572,6 +637,9 @@ class World:
                     "id": did, "host": d["host"], "kind": d["kind"], "label": d["label"], "sub": d.get("sub", ""),
                     "state": "ghost" if not blds else ("mapped" if prog >= 1.0 else "mapping"),
                     "progress": prog, "rect": dict(d["rect"]), "shape": d["shape"], "buildings": blds,
+                    # H47 item 1: the city grows UP - buildings roll up into
+                    # city blocks (render layer only; buildings/chests untouched)
+                    "blocks": layout.district_blocks(d, blds),
                     "chests": [c["id"] for c in s["chests"].values() if c["district"] == did],
                     "unknowns": layout.next_free(d, 2 if runs_left else 0)})
             dmap = s["districts"]

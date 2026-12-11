@@ -14,6 +14,10 @@ const DRAW_IN_SEC := 1.3
 const RECENT_SEC := 10.0
 const ZOOM_MIN := 0.12  # low enough to frame allied cities ~95 cells out
 const ZOOM_MAX := 2.6
+# H47 item 3: on the CITY side of the zoom scale (the CITY<->DETAIL slider
+# at the top) a district draws its rolled-up city blocks; past it - or with
+# a block focused - the individual buildings (members) show.
+const BLOCK_ZOOM_MAX := 0.8
 
 var model: WorldModel = null
 var source := "fixture"
@@ -52,6 +56,11 @@ var _ghost_city: Array = []  # [Rect2 cell footprint, height]
 var _building_hits: Array = []  # [{poly, id, kind:"building"}] hit polys - STATIC layer (H22b)
 var _agent_hits: Array = []  # [{poly, id, kind:"agent"|"agent_far"}] hit polys - ANIMATED layer (H22b)
 var _district_hits: Array = []  # [{poly, id}] hit polys - STATIC layer
+var _block_hits: Array = []  # H47 item 3: [{poly, id, kind:"block"}] block hit polys - STATIC layer
+var _block_index: Dictionary = {}  # H47 item 3: block id -> {blk, threats, worst} (rebuilt with the static layer)
+var _focus_block := ""  # H47 item 3: block id whose floors list is open
+var _floor_rows: Array = []  # H47 item 3: [{rect, bid}] floors-panel click rows (HUD layer)
+var _link_offsets := {}  # H47 item 4: link id -> sideways offset (links sharing a trunk run side by side)
 var _hover_id := ""
 var _hover_kind := ""
 var _mouse := Vector2.ZERO
@@ -504,7 +513,7 @@ func _static_state() -> Dictionary:
 		# or change counters, which the cached static image does not draw
 		"seq": (int(model.get_instance_id()) * 1000003 + model.map_rev) if model != null else -1,
 		"vp": vp,
-		"prefs": [labels_mode, anim_speed],
+		"prefs": [labels_mode, anim_speed, _focus_block],
 	}
 
 
@@ -565,6 +574,8 @@ func _draw_static() -> void:
 	_building_hits.clear()
 	_agent_hits.clear()
 	_district_hits.clear()
+	_block_hits.clear()
+	_block_index.clear()
 	_labels.clear()
 	_blabels.clear()
 	_threat_tags.clear()
@@ -590,6 +601,26 @@ func _draw_static() -> void:
 	if bench:
 		_bench["ghost_city"] = Time.get_ticks_usec() - _b0
 		_b0 = Time.get_ticks_usec()
+	# H47 item 4: links that share a trunk (they leave the same station)
+	# run side by side with a small offset, like a subway map.
+	_link_offsets.clear()
+	var trunks := {}
+	for lv in model.link_list():
+		var l: Dictionary = lv
+		if str(l.get("kind", "")) == "threat":
+			continue
+		var pts := _link_pts(l)
+		if pts.size() < 2:
+			continue
+		var q0: Vector2 = pts[0]
+		var key := "%d:%d" % [int(round(q0.x * 4.0)), int(round(q0.y * 4.0))]
+		var grp: Array = trunks.get(key, [])
+		grp.append(l)
+		trunks[key] = grp
+	for key in trunks:
+		var grp: Array = trunks[key]
+		for i in grp.size():
+			_link_offsets[str((grp[i] as Dictionary).get("id", ""))] = (float(i) - float(grp.size() - 1) * 0.5) * 0.5
 	for lv in model.link_list():
 		var l: Dictionary = lv
 		if str(l.get("kind", "")) != "threat":
@@ -725,29 +756,145 @@ func _draw_district(d: Dictionary) -> void:
 	var ally_off := false
 	if WorldModel.is_ally_district(d) and model != null:
 		ally_off = model.ally_offline(WorldModel.district_ally(d))
+	# H47 item 3: on the CITY side of the slider a district draws its
+	# rolled-up blocks instead of hundreds of individual buildings; at DETAIL
+	# zoom - or with a block focused - the members show.
+	var blocks: Array = WorldModel._arr(d, "blocks")
+	var city := (not ring) and (not blocks.is_empty()) and zoom <= BLOCK_ZOOM_MAX and not ally_off
+	var pr := r
+	var members := {}
+	if city:
+		if _focus_block == "":
+			pr = blocks_bounds(blocks).grow(0.8)  # H47 item 2: the plate shrinks to fit the blocks
+		else:
+			for bv in blocks:
+				var blk: Dictionary = bv
+				if str(blk.get("id", "")) == _focus_block:
+					for mv in WorldModel._arr(blk, "members"):
+						members[str(mv)] = true
+					pr = r  # the focused block's members stand on the original plate
 	if ring:
 		_draw_ring(d, r, state, ally_off)
 	else:
-		_draw_plate(r, state, id, ally_off)
+		_draw_plate(pr, state, id, ally_off)
 	var top := _district_top_z(d)
 	var bl: Array = WorldModel._arr(d, "buildings").duplicate()
 	bl.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return Iso.depth(float(a.get("x", 0)), float(a.get("y", 0)), float(a.get("w", 1)), float(a.get("h", 1))) < Iso.depth(float(b.get("x", 0)), float(b.get("y", 0)), float(b.get("w", 1)), float(b.get("h", 1))))
-	_draw_fs_tree(bl, top, ally_off)
-	for bv in bl:
-		var b: Dictionary = bv
-		if ring and _ring_handles(b, r):
-			continue
-		var bid := str(b.get("id", ""))
-		var hull := g.building(b, top, appear_of(bid), ally_off)
-		_building_hits.append({"poly": hull, "id": bid, "kind": "building"})
-		_draw_building_marks(b, top)
-	for uv in WorldModel._arr(d, "unknowns"):
-		var u: Dictionary = uv
-		_draw_unknown(float(u.get("x", 0)), float(u.get("y", 0)), top)
+	if not city:
+		_draw_fs_tree(bl, top, ally_off)
+	if city and _focus_block == "":
+		for bv in blocks:
+			_draw_block(d, bv as Dictionary, top)
+	else:
+		for bv in bl:
+			var b: Dictionary = bv
+			if ring and _ring_handles(b, r):
+				continue
+			var bid := str(b.get("id", ""))
+			if city and not members.has(bid):
+				continue  # focused block: only its floors (members) show
+			var hull := g.building(b, top, appear_of(bid), ally_off)
+			_building_hits.append({"poly": hull, "id": bid, "kind": "building"})
+			_draw_building_marks(b, top)
+	if not city:
+		for uv in WorldModel._arr(d, "unknowns"):
+			var u: Dictionary = uv
+			_draw_unknown(float(u.get("x", 0)), float(u.get("y", 0)), top)
 	if WorldModel.is_ally_district(d):
 		_draw_ally_overlay(d, r, ring)
 	_queue_district_label(d, r, ring)
+
+
+## H47 item 3: draw one city block - a group of buildings rolled up by the
+## server. Art family from the district root (item 2), height grows with
+## floors, threat/warn/secure marks roll up (worst wins + count badge).
+func _draw_block(d: Dictionary, blk: Dictionary, top: float) -> void:
+	var bid := str(blk.get("id", ""))
+	var tier := str(blk.get("tier", "hut"))
+	var family := art_family(str(d.get("kind", "")), tier)
+	var mv0: Array = WorldModel._arr(blk, "members")
+	var ap := appear_of(str(mv0[0])) if not mv0.is_empty() else 1.0
+	# roll the marks up: worst member state wins, chest ids feed the badge
+	var worst := "built"
+	var threats := 0
+	var chest_ids: Array = []
+	for mv in mv0:
+		var b: Dictionary = model.buildings.get(str(mv), {}) if model != null else {}
+		var st := str(b.get("state", "built"))
+		if st == "threat":
+			worst = "threat"
+			threats += 1
+		elif worst != "threat" and st == "warn":
+			worst = "warn"
+		elif worst == "built" and st == "secure":
+			worst = "secure"
+		for cid in WorldModel._arr(b, "chests"):
+			chest_ids.append(cid)
+	_block_index[bid] = {"blk": blk, "threats": threats, "worst": worst}
+	# footprint: the block fills its slot, inset a little per tier
+	var x := float(blk.get("x", 0))
+	var y := float(blk.get("y", 0))
+	var pad := 0.3 if tier in ["hut", "house"] else 0.2
+	var w := maxf(0.3, 1.0 - pad * 2.0)
+	var hgt := tier_height(tier, int(blk.get("floors", 1))) * ease(clampf(ap, 0.0, 1.0), 0.4)
+	var tint: Color = Glyphs.style(worst, clampf(ap * 1.4, 0.0, 1.0), false)["col"]
+	if worst == "threat":
+		tint = Palette.RED
+	elif worst == "warn":
+		tint = Palette.AMBER
+	else:
+		match family:
+			"highrise":
+				tint = Palette.CYAN_BRIGHT
+			"apartment":
+				tint = Palette.AMBER
+			"house":
+				tint = Palette.GREEN
+			"mansion":
+				tint = Palette.GREEN
+			"office":
+				tint = Palette.TEAL
+	var fst := {"col": Palette.with_alpha(tint, tint.a * clampf(ap * 1.4, 0.0, 1.0)), "fill": 0.12,
+				"dash": false, "glow": true, "a": ap, "state": worst}
+	g.box(x + pad, y + pad, w, w, top, top + hgt, fst)
+	# family decor: two or three extra calls, never a crowd
+	match family:
+		"highrise":
+			var thin := Palette.with_alpha(tint, 0.4)
+			for v in [0.35, 0.7]:
+				_sv_layer.draw_line(g.fy(x + pad, y + pad, w, w, top, top + hgt, 0.12, v), g.fy(x + pad, y + pad, w, w, top, top + hgt, 0.88, v), thin, 1.0)
+			_sv_layer.draw_line(g.p(x + 0.5, y + 0.5, top + hgt), g.p(x + 0.5, y + 0.5, top + hgt + 0.3), thin, 1.0)
+		"apartment":
+			# courtyard block: the top face keeps an inner court
+			var court := PackedVector2Array([g.ftop(x + pad, y + pad, w, w, top + hgt, 0.28, 0.28), g.ftop(x + pad, y + pad, w, w, top + hgt, 0.72, 0.28),
+					g.ftop(x + pad, y + pad, w, w, top + hgt, 0.72, 0.72), g.ftop(x + pad, y + pad, w, w, top + hgt, 0.28, 0.72)])
+			g.fill(court, Palette.with_alpha(Palette.INK, 0.55))
+		"house", "mansion":
+			# pitched roof to an apex
+			var apex := g.p(x + 0.5, y + 0.5, top + hgt + (0.3 if family == "mansion" else 0.22))
+			var rc := Palette.with_alpha(tint.darkened(0.25), 0.9)
+			g.fill(PackedVector2Array([g.ftop(x + pad, y + pad, w, w, top + hgt, 1.0, 0.0), g.ftop(x + pad, y + pad, w, w, top + hgt, 1.0, 1.0), apex]), rc)
+			g.fill(PackedVector2Array([g.ftop(x + pad, y + pad, w, w, top + hgt, 0.0, 1.0), g.ftop(x + pad, y + pad, w, w, top + hgt, 1.0, 1.0), apex]), rc)
+		"office":
+			var thin := Palette.with_alpha(tint, 0.35)
+			for v in [0.4, 0.75]:
+				_sv_layer.draw_line(g.fx(x + pad, y + pad, w, w, top, top + hgt, 0.1, v), g.fx(x + pad, y + pad, w, w, top, top + hgt, 0.9, v), thin, 1.0)
+	# hit poly: the silhouette (top face + the two visible corners)
+	var hull := PackedVector2Array([
+		g.p(x + pad, y + pad, top + hgt), g.p(x + pad + w, y + pad, top + hgt),
+		g.p(x + pad + w, y + pad, top), g.p(x + pad + w, y + pad + w, top),
+		g.p(x + pad, y + pad + w, top), g.p(x + pad, y + pad + w, top + hgt)])
+	_block_hits.append({"poly": hull, "id": bid, "kind": "block"})
+	# marks roll up to the block (worst wins, count badge)
+	_draw_marks_at({"state": worst, "chests": chest_ids}, g.p(x + 0.5, y + 0.5, top + hgt))
+	# small label: the parent name when flagged or near the DETAIL end
+	var parent := str(blk.get("parent", ""))
+	if threats > 0 or worst != "built" or zoom > 0.62:
+		var q := g.p(x + 1.0, y + 0.5, top) + Vector2(4, 8)
+		_blabels.append({"pos": q, "text": _clip(parent, 14),
+				"col": Palette.state_color(worst) if worst != "built" else Palette.TEXT_DIM,
+				"prio": 1 if threats > 0 else 2})
 
 
 func _draw_ally_overlay(d: Dictionary, r: Rect2, ring: bool) -> void:
@@ -1126,6 +1273,107 @@ func _at_cells(pts: Array, s: float) -> Vector2:
 	return pts[0] if not pts.is_empty() else Vector2.ZERO
 
 
+## H47 item 2: district style picks the art family. The SAME tier table the
+## server grows by (layout.GROWTH_TIERS) rendered per root: filesystem ->
+## high-rise towers; containers -> apartment complex; users/home -> houses
+## then mansions; services/network -> offices; everything else -> city
+## blocks (neighbors: one block per host, growing by ports/services).
+## Pure, for tests.
+static func art_family(district_kind: String, tier: String) -> String:
+	match district_kind:
+		"filesystem":
+			return "highrise"
+		"containers":
+			return "apartment"
+		"users":
+			return "mansion" if tier in ["office", "skyscraper"] else "house"
+		"services", "network":
+			return "office"
+	return "city"
+
+
+## H47 item 3: block helpers - the client mirror of the server's ONE table
+## (layout.GROWTH_TIERS: hut cap 1, house cap 4, office cap 16, skyscraper
+## cap 64; a group shows at most 3 of a tier before the next takes over).
+## Pure, for tests.
+static func block_tier_for(n: int) -> String:
+	n = maxi(1, n)
+	if n <= 3:
+		return "hut"
+	if n <= 12:
+		return "house"
+	if n <= 48:
+		return "office"
+	return "skyscraper"
+
+
+## H47 item 3: how a group of n members splits into structures: the
+## per-structure member counts (= floors). 12 -> [4, 4, 4]; 300 -> five 60s.
+static func block_structures(n: int) -> Array:
+	n = maxi(1, n)
+	var cap := 1
+	var shown := 3
+	match block_tier_for(n):
+		"hut":
+			cap = 1
+			shown = 3
+		"house":
+			cap = 4
+			shown = 3
+		"office":
+			cap = 16
+			shown = 3
+		"skyscraper":
+			cap = 64
+			shown = -1
+	var k := int(ceil(float(n) / float(cap)))
+	if shown > 0:
+		k = mini(shown, k)
+	k = maxi(1, k)
+	var base := int(floor(float(n) / float(k)))
+	var rem := n - base * k
+	var out: Array = []
+	for i in k:
+		out.append(base + (1 if i < rem else 0))
+	return out
+
+
+## H47 item 3: the hover label - "OFFICE  /etc  23 floors  (3 threats)".
+static func block_label(tier: String, parent: String, floors: int, threats: int) -> String:
+	var s := "%s  %s  %d floors" % [tier.to_upper(), parent, floors]
+	if threats > 0:
+		s += "  (%d threat%s)" % [threats, "" if threats == 1 else "s"]
+	return s
+
+
+## H47 item 3: block height grows with floors (the city grows UP).
+static func tier_height(tier: String, floors: int) -> float:
+	match tier:
+		"hut":
+			return 0.35
+		"house":
+			return 0.6
+		"office":
+			return 1.1
+		"skyscraper":
+			return 1.6 + minf(float(floors), 64.0) * 0.02
+	return 0.5
+
+
+## H47 item 2: the plate shrinks to fit the blocks - the cell-space bounds
+## of a district's block list.
+static func blocks_bounds(blocks: Array) -> Rect2:
+	var first := true
+	var out := Rect2()
+	for bv in blocks:
+		var blk: Dictionary = bv
+		var br := Rect2(float(blk.get("x", 0)), float(blk.get("y", 0)),
+				maxf(1.0, float(blk.get("w", 1))), maxf(1.0, float(blk.get("h", 1))))
+		out = br if first else out.merge(br)
+		first = false
+	return out
+
+
 ## H41 item 2: pure - the ally id a link belongs to (ally links carry the
 ## id "ally:<pid>"), or "" for links that do not belong to an ally.
 static func link_ally_id(l: Dictionary) -> String:
@@ -1164,6 +1412,21 @@ func _draw_link(l: Dictionary) -> void:
 	if ally_off:
 		active = false
 	var z := 0.08
+	# H47 item 4: station dots where lines meet - the district stations at
+	# each end and the hub vertices in between.
+	var scol: Color = Palette.CYAN_BRIGHT
+	if kind == "ally":
+		scol = Palette.ALLY
+	elif kind == "wire":
+		scol = Palette.CYAN
+	var da := 0.75 if active else 0.3
+	if ally_off:
+		da = 0.18
+	for q in pts:
+		var qq: Vector2 = q
+		_sv_layer.draw_circle(g.p(qq.x, qq.y, z), 1.3 + 0.9 * zoom, Palette.with_alpha(scol, da), true)
+	# H47 item 4: links sharing a trunk run side by side (subway map).
+	var base := float(_link_offsets.get(str(l.get("id", "")), 0.0))
 	if kind == "ally":
 		# thick double wire to an allied city, gold pulses
 		var wcol := Palette.with_alpha(Palette.ALLY, 0.85)
@@ -1172,7 +1435,7 @@ func _draw_link(l: Dictionary) -> void:
 			wcol = Glyphs.ghost_col(Palette.ALLY)
 			dcol = Glyphs.ghost_col(Palette.ALLY)
 		for off in [-0.2, 0.2]:
-			var pp := _proj(_offset_cells(pts, off), z)
+			var pp := _proj(_offset_cells(pts, off + base), z)
 			if active:
 				g.gline(pp, wcol, 2.4)
 			else:
@@ -1184,7 +1447,7 @@ func _draw_link(l: Dictionary) -> void:
 		return
 	if kind == "wire":
 		for off in [-0.08, 0.08]:
-			var pp := _proj(_offset_cells(pts, off), z)
+			var pp := _proj(_offset_cells(pts, off + base), z)
 			if active:
 				g.gline(pp, Palette.with_alpha(Palette.CYAN, 0.7), 1.0)
 			else:
@@ -1195,8 +1458,8 @@ func _draw_link(l: Dictionary) -> void:
 		return
 	# conduit: cable tray + 5 cables
 	var half := 0.42
-	var left := _proj(_offset_cells(pts, -half), z)
-	var right := _proj(_offset_cells(pts, half), z)
+	var left := _proj(_offset_cells(pts, -half + base), z)
+	var right := _proj(_offset_cells(pts, half + base), z)
 	var tray := PackedVector2Array(left)
 	var rr := PackedVector2Array(right)
 	rr.reverse()
@@ -1222,7 +1485,7 @@ func _draw_link(l: Dictionary) -> void:
 		g.dashed(left, edge, 1.0, 6.0, 5.0, 0.0)
 		g.dashed(right, edge, 1.0, 6.0, 5.0, 0.0)
 	for off in [-0.24, -0.08, 0.08, 0.24]:
-		_sv_layer.draw_polyline(_proj(_offset_cells(pts, off), z), cab, 1.0, true)
+		_sv_layer.draw_polyline(_proj(_offset_cells(pts, off + base), z), cab, 1.0, true)
 	# tray cross-ties
 	var L := _cells_len(pts)
 	var s := 0.5
@@ -2442,6 +2705,41 @@ func _draw_hud() -> void:
 	var hint := "DRAG: PAN   WHEEL: ZOOM   DOUBLE-CLICK: FOCUS   F: FRAME ALL"
 	if m.size.x > 900:
 		g.text(Vector2(m.end.x - 18 - g.text_w(hint, 11), ly), hint, 11, Palette.with_alpha(Palette.TEXT_DIM, 0.6))
+	_draw_floors_panel(m)
+
+
+## H47 item 3: the floors panel - a focused block lists its floors
+## (members); clicking a row opens the existing building card via
+## building_clicked. Drawn on the fixed HUD layer, rows are click targets.
+func _draw_floors_panel(m: Rect2) -> void:
+	_floor_rows.clear()
+	if _focus_block == "" or model == null or not _block_index.has(_focus_block):
+		return
+	var e: Dictionary = _block_index[_focus_block]
+	var blk: Dictionary = e["blk"]
+	var title := block_label(str(blk.get("tier", "")), str(blk.get("parent", "")),
+			int(blk.get("floors", 0)), int(e.get("threats", 0)))
+	var rows: Array = WorldModel._arr(blk, "members")
+	var w := g.text_w(title, 12) + 28.0
+	for mv in rows:
+		var b: Dictionary = model.buildings.get(str(mv), {})
+		w = maxf(w, g.text_w(_clip(str(b.get("label", str(mv))), 40), 11) + 40.0)
+	var ph := 40.0 + float(rows.size()) * 18.0
+	var r := Rect2(Vector2(m.position.x + 24.0, m.position.y + 52.0).round(), Vector2(w, ph))
+	r.position.x = clampf(r.position.x, m.position.x + 8.0, m.end.x - r.size.x - 8.0)
+	r.position.y = clampf(r.position.y, m.position.y + 8.0, m.end.y - r.size.y - 8.0)
+	_fx.draw_rect(r, Palette.PANEL)
+	_fx.draw_rect(r, Palette.with_alpha(Palette.CYAN, 0.7), false, 1.2)
+	g.text(r.position + Vector2(12, 22), title, 12, Palette.CYAN_BRIGHT)
+	var yy := r.position.y + 36.0
+	for mv in rows:
+		var b: Dictionary = model.buildings.get(str(mv), {})
+		var st := str(b.get("state", "built"))
+		var rr := Rect2(r.position + Vector2(6, yy - 12), Vector2(r.size.x - 12, 17.0))
+		_floor_rows.append({"rect": rr, "bid": str(mv)})
+		var col: Color = Palette.state_color(st) if st != "built" else Palette.TEXT
+		g.text(rr.position + Vector2(8, 12), _clip(str(b.get("label", str(mv))), 40), 11, col)
+		yy += 18.0
 
 
 ## H41 item 5: the "?" controls card - drawn on the fixed HUD layer, below
@@ -2486,6 +2784,16 @@ func _draw_tooltip(L: CanvasItem) -> void:
 				if WorldModel.SEVERITIES.find(sv) < WorldModel.SEVERITIES.find(worst):
 					worst = sv
 			lines.append(["LOOT: %d CHEST%s (%s)  - CLICK TO OPEN" % [cl.size(), "" if cl.size() == 1 else "S", worst.to_upper()], Palette.sev_color(worst), 12])
+	elif _hover_kind == "block" and _block_index.has(_hover_id):
+		# H47 item 3: "OFFICE  /etc  23 floors  (3 threats)"
+		var e: Dictionary = _block_index[_hover_id]
+		var blk: Dictionary = e["blk"]
+		var did := str(blk.get("district", ""))
+		var dk := str((model.districts.get(did, {}) as Dictionary).get("kind", ""))
+		lines.append([block_label(str(blk.get("tier", "")), str(blk.get("parent", "")),
+				int(blk.get("floors", 0)), int(e.get("threats", 0))), Palette.WHITE, 15])
+		lines.append([art_family(dk, str(blk.get("tier", ""))).to_upper() + "  -  CLICK FOR THE FLOORS LIST",
+				Palette.TEXT_DIM, 11])
 	elif _hover_kind.begins_with("agent") and model.agents.has(_hover_id):
 		var a: Dictionary = model.agents[_hover_id]
 		var persona := str(a.get("persona", ""))
@@ -2522,6 +2830,11 @@ func pick(pos: Vector2) -> Dictionary:
 	# check agents first to preserve the old agent-first pick semantics.
 	for i in range(_agent_hits.size() - 1, -1, -1):
 		var h: Dictionary = _agent_hits[i]
+		if Geometry2D.is_point_in_polygon(pos, h["poly"]):
+			return h
+	for i in range(_block_hits.size() - 1, -1, -1):
+		# H47 item 3: city blocks sit where the buildings used to be drawn
+		var h: Dictionary = _block_hits[i]
 		if Geometry2D.is_point_in_polygon(pos, h["poly"]):
 			return h
 	for i in range(_building_hits.size() - 1, -1, -1):
@@ -2608,6 +2921,15 @@ func _unhandled_input(event: InputEvent) -> void:
 					return
 				_dragging = false
 				if _drag_moved < 5.0:
+					# H47 item 3: a floors-panel row click opens the building
+					# card (the existing building_clicked signal does that).
+					for row in _floor_rows:
+						if (row["rect"] as Rect2).has_point(mb.position):
+							building_clicked.emit(str(row["bid"]))
+							_focus_block = ""
+							_mark_static_changed()
+							get_viewport().set_input_as_handled()
+							return
 					var h := pick(mb.position)
 					if str(h.get("kind", "")) == "agent_far":
 						focus_agent(str(h["id"]))
@@ -2616,6 +2938,11 @@ func _unhandled_input(event: InputEvent) -> void:
 						agent_clicked.emit(str(h["id"]))
 					elif str(h.get("kind", "")) == "building":
 						building_clicked.emit(str(h["id"]))
+					elif str(h.get("kind", "")) == "block":
+						# H47 item 3: a block click opens its floors list;
+						# clicking the same block again closes it.
+						_focus_block = "" if _focus_block == str(h["id"]) else str(h["id"])
+						_mark_static_changed()
 					else:
 						# H43 3d: a district plate click opens its address card
 						var did := pick_district(mb.position)
